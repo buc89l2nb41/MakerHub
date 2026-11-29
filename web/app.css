@@ -403,3 +403,9 @@ summary:hover { color: var(--ink); }
 .ag-code-bar { display: flex; align-items: center; gap: 6px; padding: 3px 6px 3px 10px; background: var(--panel); border-bottom: 1px solid var(--line); }
 .ag-code-lang { font-size: 11px; color: var(--muted); }
 .ag-code-btn { font-size: 11px; padding: 1px 8px; }
+.pl-convert { margin-top: 12px; padding: 10px 12px; border: 1px dashed var(--line-2); border-radius: 8px; display: flex; flex-direction: column; gap: 6px; }
+.pl-convert b { color: var(--ink-strong); font-weight: 500; }
+.guide-dlg { width: min(860px, calc(100vw - 32px)); max-height: calc(100vh - 48px); display: flex; flex-direction: column; }
+.guide-dlg[open] { display: flex; }
+.guide-view { flex: 1; min-height: 0; overflow: auto; border: 1px solid var(--line-2); border-radius: 8px; padding: 4px 16px; background: var(--panel); max-height: 62vh; }
+.guide-raw { flex: 1; min-height: 50vh; max-height: 62vh; width: 100%; font-family: var(--mono, monospace); font-size: 12px; background: #141414; color: var(--ink); border: 1px solid var(--line-2); border-radius: 8px; padding: 10px; resize: none; }

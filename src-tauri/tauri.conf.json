@@ -37,6 +37,7 @@
       "../node_modules/qrcode-generator/dist/": "node_modules/qrcode-generator/dist/",
       "../config/catalog.json": "config/catalog.json",
       "../docs/plugin-guide.md": "docs/plugin-guide.md",
+      "../docs/plugin-agent-guide.md": "docs/plugin-agent-guide.md",
       "../docs/plugin-contract.md": "docs/plugin-contract.md",
       "../docs/manifest.md": "docs/manifest.md",
       "../scripts/check-plugin.mjs": "scripts/check-plugin.mjs",

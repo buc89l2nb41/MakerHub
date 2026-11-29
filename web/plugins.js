@@ -1,5 +1,5 @@
 // PC 화면의 "플러그인 관리" 창: 붙인 도구 점검·설치·키 설정·검사·떼기, 그리고 새로 붙이기
-// (추천 플러그인 / MakerHub 플러그인 폴더 / 일반 프로그램)와 플러그인 만들기(틀, AI, 안내서).
+// (추천 플러그인 / MakerHub 플러그인 폴더). 다른 프로그램을 플러그인으로 바꾸는 AI용 안내서를 보고 복사합니다.
 // app.js의 h, $, api, post, refresh, browseFolder를 씁니다.
 const KIND_TEXT = { mcp: "MCP 플러그인", web: "웹 화면 도구", app: "PC 프로그램" };
 
@@ -139,8 +139,6 @@ async function openPlugins(startTab = null) {
     const tabs = [
       ["catalog", "추천 플러그인"],
       ["folder", "MakerHub 플러그인"],
-      ["external", "일반 프로그램"],
-      ["create", "플러그인 만들기"],
     ];
     const bar = h(
       "div",
@@ -160,7 +158,8 @@ async function openPlugins(startTab = null) {
         ),
       ),
     );
-    put(addBox, bar, tab === "catalog" ? catalogPane() : tab === "folder" ? folderPane() : tab === "external" ? externalPane() : createPane());
+    if (tab !== "catalog" && tab !== "folder") tab = "catalog";
+    put(addBox, bar, tab === "catalog" ? catalogPane() : folderPane());
   }
 
   function catalogPane() {
@@ -198,78 +197,13 @@ async function openPlugins(startTab = null) {
       { class: "pl-form" },
       h("p", { class: "msg" }, "MakerHub용으로 만들어진 플러그인을 붙입니다. 내가 만든 것이든 다른 사람이 나눠 준 것이든, 폴더 맨 위에 makerhub-plugin.json(예전 이름 tool.json)이 있으면 됩니다. 받은 플러그인은 붙인 뒤 [검사]로 먼저 확인해 보세요."),
       h("div", { class: "pl-line" }, dir, pick, add),
-    );
-  }
-
-  function externalPane() {
-    const kind = h("select", {}, h("option", { value: "app" }, "PC 프로그램 (.exe) — 켜고 끄기만"), h("option", { value: "web" }, "웹 화면이 있는 프로그램 — 명령 + 포트"), h("option", { value: "mcp" }, "MCP 서버 — 에이전트용 도구"));
-    const f = {
-      name: h("input", { placeholder: "예: Blender", autocomplete: "off" }),
-      summary: h("input", { placeholder: "한 줄 설명 (선택)", autocomplete: "off" }),
-      path: h("input", { placeholder: "C:\\Program Files\\Blender Foundation\\Blender 4.2\\blender.exe", autocomplete: "off" }),
-      args: h("input", { placeholder: "실행할 때 넣을 인자 (선택)", autocomplete: "off" }),
-      command: h("input", { placeholder: "예: python main.py --listen", autocomplete: "off" }),
-      cwd: h("input", { placeholder: "D:\\Tools\\ComfyUI", autocomplete: "off" }),
-      port: h("input", { type: "number", min: 1, max: 65535, placeholder: "8188" }),
-      page: h("input", { placeholder: "/ (처음 열 주소, 선택)", autocomplete: "off" }),
-      env: h("input", { placeholder: "API 키 이름 (선택, 예: OPENAI_API_KEY)", autocomplete: "off" }),
-    };
-    const pickDir = h(
-      "button",
-      {
-        onclick: async () => {
-          const p = await browseFolder("실행 폴더를 고르세요", f.cwd.value);
-          if (p) f.cwd.value = p;
-        },
-      },
-      "폴더…",
-    );
-    const help = h("p", { class: "msg" });
-    const fields = h("div", { class: "pl-fields" });
-    const row = (label, ...el) => h("label", { class: "pl-field" }, h("span", {}, label), h("div", { class: "pl-line" }, ...el));
-    function drawFields() {
-      const k = kind.value;
-      help.textContent =
-        k === "app"
-          ? "Blender, Aseprite처럼 창이 뜨는 프로그램입니다. MakerHub에서 켜고 끌 수 있고, 휴대폰에서도 켤 수 있습니다. 에이전트가 직접 조작하지는 않습니다."
-          : k === "web"
-            ? "ComfyUI처럼 명령으로 켜면 이 PC의 포트에 웹 화면이 뜨는 프로그램입니다. 켜지면 MakerHub 탭에서 그 화면을 엽니다."
-            : "MCP 서버를 붙이면 그 안의 도구 목록을 볼 수 있습니다. 비용·영향을 허브가 모르기 때문에 실행할 때마다 한 번 더 확인합니다.";
-      put(
-        fields,
-        row("이름", f.name),
-        row("설명", f.summary),
-        k === "app" ? [row("실행 파일", f.path), row("인자", f.args), row("실행 폴더 (선택)", f.cwd, pickDir)] : [row("실행 명령", f.command), row("실행 폴더", f.cwd, pickDir)],
-        k === "web" ? [row("포트", f.port), row("처음 열 주소", f.page)] : null,
-        row("키 이름", f.env),
-      );
-    }
-    kind.onchange = drawFields;
-    drawFields();
-    const add = h(
-      "button",
-      {
-        class: "primary",
-        onclick: () => {
-          const b = { kind: kind.value };
-          for (const [k, el] of Object.entries(f)) b[k] = el.value;
-          act(async () => {
-            const r = await post("/api/plugins/external", b);
-            for (const el of Object.values(f)) el.value = "";
-            say(`붙였습니다 (id: ${r.id}). 위 목록에서 확인하고, 도구 목록에서 켭니다.`);
-          });
-        },
-      },
-      "붙이기",
-    );
-    return h(
-      "div",
-      { class: "pl-form" },
-      h("p", { class: "msg" }, "MakerHub용으로 만들어지지 않은 보통 프로그램(Blender, ComfyUI, 남이 만든 MCP 서버 등)을 켜고 끄는 정도로 붙입니다. 실행 정보는 허브가 이 PC의 data/plugins 폴더에 대신 적어 두고, 프로그램 폴더는 건드리지 않습니다."),
-      row("종류", kind),
-      help,
-      fields,
-      h("div", { class: "dlg-actions" }, add),
+      h(
+        "div",
+        { class: "pl-convert" },
+        h("b", {}, "다른 프로그램을 MakerHub 플러그인으로 바꾸려면"),
+        h("p", { class: "msg" }, "아래 안내서를 복사해 그 프로그램 폴더에서 쓰는 AI 에이전트(Claude Code, Cursor 등)에게 붙여 넣으면, 에이전트가 MakerHub에 맞는 설명 파일과 MCP 서버를 더해 줍니다. 끝나면 위 칸에 그 폴더를 넣어 붙이고 [검사]로 확인합니다."),
+        h("div", { class: "pl-line" }, h("button", { onclick: () => agentGuideDialog(say) }, "AI용 안내서 보기"), h("button", { onclick: () => copyAgentGuide(say) }, "안내서 복사"), h("span", { class: "grow" })),
+      ),
     );
   }
 
@@ -343,104 +277,6 @@ async function openPlugins(startTab = null) {
     }
   }
 
-  // ---------- 플러그인 만들기 ----------
-  function createPane() {
-    const name = h("input", { placeholder: "예: 픽셀 아이콘 만들기", autocomplete: "off" });
-    const id = h("input", { placeholder: "pixel-icons (영문, 비우면 이름에서 만듦)", autocomplete: "off" });
-    const lang = h("select", {}, h("option", { value: "ts" }, "TypeScript — 웹·3D·파일 처리"), h("option", { value: "python" }, "Python — AI 모델·이미지·영상 처리"));
-    const summary = h("input", { placeholder: "한 줄 설명 (선택)", autocomplete: "off" });
-    const parent = h("input", { value: data.pluginRoot ?? "", autocomplete: "off" });
-    const idea = h("textarea", { rows: 4, placeholder: "AI에게 맡길 때만: 만들고 싶은 기능을 적습니다.\n예) 글자 하나를 받아 32x32 픽셀 아이콘 PNG를 만들고, 색상 수를 고를 수 있게 해 줘. 돈이 드는 기능은 없음." });
-    const pick = h(
-      "button",
-      {
-        onclick: async () => {
-          const p = await browseFolder("플러그인을 만들 위치를 고르세요", parent.value);
-          if (p) parent.value = p;
-        },
-      },
-      "폴더…",
-    );
-    const row = (label, ...el) => h("label", { class: "pl-field" }, h("span", {}, label), h("div", { class: "pl-line" }, ...el));
-    const body = () => ({ name: name.value, id: id.value, lang: lang.value, summary: summary.value, parent: parent.value });
-
-    const make = h(
-      "button",
-      {
-        onclick: () =>
-          act(async () => {
-            const r = await post("/api/plugins/create", body());
-            say(`만들었습니다: ${r.dir}  위 목록의 [폴더 열기]로 열어 고치고, [검사]로 확인합니다.`);
-          }),
-      },
-      "틀로 만들기",
-    );
-    const ai = h(
-      "button",
-      {
-        class: "primary",
-        onclick: async () => {
-          if (!idea.value.trim()) return say("AI에게 맡길 기능을 적어 주세요.", true);
-          try {
-            const r = await post("/api/plugins/create", body());
-            const prompt = [
-              `이 폴더는 방금 만든 MakerHub 플러그인 시작 틀입니다 (id: ${r.id}, 언어: ${lang.value === "ts" ? "TypeScript" : "Python"}).`,
-              `docs/makerhub/plugin-guide.md와 docs/makerhub/plugin-contract.md를 먼저 읽고 약속을 지켜 주세요.`,
-              ``,
-              `만들 기능:`,
-              idea.value.trim(),
-              ``,
-              `할 일:`,
-              `1. 예제 도구(make_swatch, paid_demo)를 위 기능의 도구로 바꿉니다. 약속 공통 코드(hub 파일)는 고치지 않습니다.`,
-              `2. makerhub-plugin.json의 summary, env, files, actions를 맞춥니다. 돈이 드는 도구는 "paid": true로 적고 test 대신 paidTest를 넣습니다.`,
-              `3. README.md를 이 플러그인 설명으로 고칩니다.`,
-              `4. 끝나면 무엇을 바꿨는지와, MakerHub의 플러그인 관리에서 [검사]를 눌러 확인하라고 알려 주세요.`,
-            ].join("\n");
-            await openWorkspace(r.dir, prompt);
-          } catch (e) {
-            say(e.message, true);
-          }
-        },
-      },
-      "AI에게 맡기기",
-    );
-
-    const guide = h("div", { class: "pl-guide", hidden: true });
-    const guideBtn = h(
-      "button",
-      {
-        class: "link",
-        onclick: async () => {
-          if (!guide.hidden) return (guide.hidden = true), (guideBtn.textContent = "안내서 보기");
-          try {
-            const g = await api("/api/plugins/guide");
-            put(guide, mdRender(g.text), h("p", { class: "msg" }, `파일: ${g.path}`));
-          } catch (e) {
-            put(guide, h("p", { class: "msg bad" }, e.message));
-          }
-          guide.hidden = false;
-          guideBtn.textContent = "안내서 닫기";
-        },
-      },
-      "안내서 보기",
-    );
-
-    return h(
-      "div",
-      { class: "pl-form" },
-      h("p", { class: "msg" }, "MakerHub 플러그인을 새로 만듭니다. 시작 틀을 복사해 이름을 채우고 바로 붙입니다. [AI에게 맡기기]는 틀을 만든 뒤 그 폴더를 열고, 에이전트 입력칸에 요청을 넣어 둡니다(보내기는 직접 누릅니다)."),
-      h("div", {}, guideBtn),
-      guide,
-      row("이름", name),
-      row("영문 id", id),
-      row("언어", lang),
-      row("설명", summary),
-      row("만들 위치", parent, pick),
-      row("만들 기능", idea),
-      h("div", { class: "dlg-actions" }, make, ai),
-    );
-  }
-
   await load(true);
   timer = setInterval(() => load(false), 3000);
 }
@@ -487,4 +323,69 @@ function mdRender(text) {
     else root.append(h("p", {}, ...inline(l)));
   }
   return root;
+}
+
+// ---------- AI용 안내서 (다른 프로그램을 MakerHub 플러그인으로 바꾸기) ----------
+async function loadAgentGuide() {
+  return (await api("/api/plugins/agent-guide")).text;
+}
+async function copyAgentGuide(say) {
+  try {
+    await navigator.clipboard.writeText(await loadAgentGuide());
+    say?.("안내서를 복사했습니다. 그 프로그램 폴더에서 쓰는 AI 에이전트에게 붙여 넣으세요.");
+  } catch (e) {
+    say?.(`복사하지 못했습니다: ${e.message}. [AI용 안내서 보기]에서 원문을 골라 복사해 주세요.`, true);
+  }
+}
+async function agentGuideDialog(say) {
+  let text;
+  try {
+    text = await loadAgentGuide();
+  } catch (e) {
+    return say?.(e.message, true);
+  }
+  const dlg = h("dialog", { class: "dlg guide-dlg" });
+  const view = h("div", { class: "guide-view" }, mdRender(text));
+  const raw = h("textarea", { class: "guide-raw", readonly: true, spellcheck: "false" });
+  raw.value = text;
+  raw.hidden = true;
+  const note = h("span", { class: "msg grow" });
+  const toggle = h(
+    "button",
+    {
+      onclick: () => {
+        raw.hidden = !raw.hidden;
+        view.hidden = !raw.hidden;
+        toggle.textContent = raw.hidden ? "원문 보기" : "읽기 좋게 보기";
+      },
+    },
+    "원문 보기",
+  );
+  const copy = h(
+    "button",
+    {
+      class: "primary",
+      onclick: () =>
+        navigator.clipboard
+          .writeText(text)
+          .then(() => (note.textContent = "복사했습니다."))
+          .catch(() => {
+            raw.hidden = false;
+            view.hidden = true;
+            raw.select();
+            note.textContent = "자동 복사가 안 돼서 원문을 골라 두었습니다. Ctrl+C로 복사하세요.";
+          }),
+    },
+    "전체 복사",
+  );
+  dlg.append(
+    h("h2", {}, "MakerHub 플러그인으로 바꾸기 (AI 에이전트용)"),
+    h("p", { class: "msg" }, "이 안내서를 통째로 복사해, 바꾸려는 프로그램 폴더에서 일하는 AI 에이전트에게 붙여 넣습니다. 경로는 이 PC에 맞게 채워져 있습니다."),
+    view,
+    raw,
+    h("div", { class: "dlg-actions" }, note, toggle, copy, h("button", { onclick: () => dlg.close() }, "닫기")),
+  );
+  dlg.addEventListener("close", () => dlg.remove());
+  document.body.append(dlg);
+  dlg.showModal();
 }

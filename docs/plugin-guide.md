@@ -17,12 +17,8 @@ MakerHub는 설명 파일을 읽고 알아서 설치하고, 켜고, 키를 넘�
 
 ## 가장 빠른 시작
 
-MakerHub에서 **플러그인 관리 → 플러그인 만들기**를 엽니다.
-
-- **틀로 시작하기**: 이름과 언어를 고르고 [만들기]를 누르면 시작 틀을 복사해 이름을 채우고, 바로 MakerHub에 붙입니다.
-- **AI에게 맡기기**: 만들고 싶은 기능을 적으면, 같은 방식으로 틀을 만든 뒤 그 폴더를 열고 에이전트 입력칸에 이 안내를 붙인 요청을 넣어 줍니다. [보내기]만 누르면 됩니다.
-
-직접 하려면 [`templates/plugin-ts`](../templates/plugin-ts) 또는 [`templates/plugin-python`](../templates/plugin-python)을 복사합니다.
+- **이미 있는 프로그램을 바꿀 때**: MakerHub의 **플러그인 관리 → MakerHub 플러그인 → AI용 안내서**를 복사해, 그 프로그램 폴더에서 쓰는 AI 에이전트(Claude Code, Cursor 등)에게 붙여 넣습니다. 같은 내용이 [plugin-agent-guide.md](plugin-agent-guide.md)에 있습니다.
+- **새로 만들 때**: [`templates/plugin-ts`](../templates/plugin-ts) 또는 [`templates/plugin-python`](../templates/plugin-python)을 복사해 시작합니다.
 
 | 이런 도구라면 | 언어 |
 | --- | --- |

@@ -533,6 +533,17 @@ async function handler(req, res, remote = null) {
       const f = path.join(ROOT, "docs", "plugin-guide.md");
       return send(res, 200, { path: f, text: existsSync(f) ? readFileSync(f, "utf8") : "안내서 파일이 없습니다." });
     }
+    // 다른 프로그램을 MakerHub 플러그인으로 바꾸는 AI 에이전트용 안내 (이 PC의 경로를 채워서 줍니다)
+    if (req.method === "GET" && url.pathname === "/api/plugins/agent-guide") {
+      const f = path.join(ROOT, "docs", "plugin-agent-guide.md");
+      if (!existsSync(f)) return send(res, 404, { error: "안내 파일이 없습니다." });
+      const text = readFileSync(f, "utf8")
+        .replaceAll("{{MAKERHUB_DIR}}", ROOT)
+        .replaceAll("{{TEMPLATE_TS}}", path.join(ROOT, "templates", "plugin-ts"))
+        .replaceAll("{{TEMPLATE_PY}}", path.join(ROOT, "templates", "plugin-python"))
+        .replaceAll("{{CHECK}}", `& "${process.execPath}" "${path.join(ROOT, "scripts", "check-plugin.mjs")}" . --skip-paid-refusal`);
+      return send(res, 200, { text });
+    }
     if (req.method === "POST" && url.pathname === "/api/plugins/remove") {
       const { id } = await body(req);
       await removeTool(String(id));
