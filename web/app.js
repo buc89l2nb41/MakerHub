@@ -255,7 +255,7 @@ function updateCard(t) {
   }
 }
 
-// MCP 플러그인의 도구 목록. 무료 도구는 설명 파일의 test 입력으로 시험 실행할 수 있습니다.
+// MCP 플러그인의 도구 목록. [열기]를 누르면 입력 칸이 펼쳐지고, 원하는 값으로 실행해 결과를 바로 봅니다 (web/m/toolform.js).
 function renderMcpTools(c, t) {
   const key = `${t.state}|${(t.tools ?? []).map((x) => x.name).join(",")}`;
   if (key === c.toolsKey) return;
@@ -267,33 +267,31 @@ function renderMcpTools(c, t) {
   c.toolsBox.replaceChildren(
     ...t.tools.map((tool) => {
       const a = t.actions?.[tool.name] ?? {};
-      const out = h("p", { class: "msg" });
-      const run = h("button", { disabled: a.paid || !a.test }, a.paid ? "승인 필요" : "시험 실행");
-      run.title = a.paid ? "유료 도구는 승인 카드에서만 부릅니다" : a.test ? "설명 파일(makerhub-plugin.json)의 test 입력으로 실행합니다" : "test 입력이 없습니다";
-      run.onclick = async () => {
-        run.disabled = true;
-        out.className = "msg";
-        out.textContent = "실행 중입니다…";
-        try {
-          const r = await post(`/api/tools/${t.id}/call`, { tool: tool.name, arguments: a.test.arguments ?? {} });
-          out.className = r.isError ? "msg bad" : "msg";
-          out.textContent = r.isError ? r.text : `끝났습니다: 작업 ${r.job}, 파일 ${r.result?.files?.join(", ") ?? "-"}`;
-        } catch (e) {
-          out.className = "msg bad";
-          out.textContent = e.message;
-        } finally {
-          run.disabled = false;
-        }
+      const slot = h("div", { class: "mcp-run", hidden: true });
+      const open = h("button", {}, "열기");
+      open.onclick = () => {
+        if (!slot.firstChild && window.ToolForm) slot.append(window.ToolForm.runPanel({ plugin: t, tool, onImport: importFromJob }));
+        slot.hidden = !slot.hidden;
+        open.textContent = slot.hidden ? "열기" : "닫기";
       };
       return h(
         "div",
         { class: "mcp-tool" },
-        h("div", { class: "row" }, h("code", {}, tool.name), h("span", { class: a.paid ? "tag paid" : "tag" }, a.paid ? "유료" : "무료"), tool.title !== tool.name ? h("span", { class: "msg" }, tool.title) : null, run),
+        h("div", { class: "row" }, h("code", {}, tool.name), h("span", { class: a.paid ? "tag paid" : "tag" }, a.paid ? "유료" : "무료"), tool.title !== tool.name ? h("span", { class: "msg" }, tool.title) : null, open),
         tool.description ? h("p", { class: "msg" }, tool.description) : null,
-        out,
+        slot,
       );
     }),
   );
+}
+
+// 작업 결과를 프로젝트로: 프로젝트의 "도구 결과 가져오기" 화면을 엽니다.
+function importFromJob() {
+  if (!P.data?.current || P.data.current.config?.kind === "plugin") return alert("먼저 게임 프로젝트를 열어 주세요. 열린 프로젝트의 [에셋 목록 · 도구 결과 가져오기]에서 방금 결과를 고를 수 있습니다.");
+  setActivity("explorer");
+  X.selected = null;
+  X.overview = true;
+  renderViewer();
 }
 
 // ---------- 동작 ----------

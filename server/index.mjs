@@ -11,6 +11,7 @@ import { AppProcess } from "./appplugin.mjs";
 import { checkRequires } from "./sys.mjs";
 import os from "node:os";
 import { newSecret } from "./approval.mjs";
+import { JobRunner } from "./jobs.mjs";
 import { pickFolder } from "./pickfolder.mjs";
 import { AgentSession, engineStatus, openLoginWindow, logoutEngine, CLAUDE_MODELS, cursorModels, validModel } from "./agent.mjs";
 import { TerminalSession } from "./terminal.mjs";
@@ -35,6 +36,7 @@ const EMBEDDED = process.env.MAKERHUB_EMBEDDED === "1";
 let PORT = Number(process.env.MAKERHUB_PORT ?? 8770); // 0이면 빈 포트를 고릅니다
 // 승인 번호 서명용. 허브가 켜질 때마다 새로 만들고 파일에 남기지 않습니다.
 const HUB_SECRET = newSecret();
+const jobRunner = new JobRunner({ secret: HUB_SECRET });
 const HOST = "127.0.0.1";
 
 // 에이전트 창: 프로젝트마다 대화 하나. 승인 도구는 이 토큰으로 허브를 부릅니다 (켜질 때마다 새로 만듦).
@@ -764,6 +766,29 @@ async function handler(req, res, remote = null) {
       const t = tools.get(b.tool);
       if (!t) return send(res, 404, { error: "그런 도구가 없습니다." });
       return send(res, 200, { ok: true, ...importOutput(projects.current, t.m, b) });
+    }
+
+    // 도구 직접 실행 (작업): 시작, 목록, 상태, 취소, 결과 파일
+    const mj = url.pathname.match(/^\/api\/tools\/([a-z0-9-]+)\/(run|jobs)(?:\/(hub-[0-9]{14}-[0-9a-f]{4})(?:\/(cancel|file))?)?$/);
+    if (mj) {
+      const t = tools.get(mj[1]);
+      if (!t) return send(res, 404, { error: "그런 도구가 없습니다." });
+      if (mj[2] === "run" && !mj[3] && req.method === "POST") {
+        const { tool, arguments: args = {}, paidApproved = false, confirmed = false } = await body(req);
+        return send(res, 200, jobRunner.run(t, { tool: String(tool ?? ""), args, paidApproved, confirmed }));
+      }
+      if (mj[2] === "jobs" && !mj[3] && req.method === "GET") return send(res, 200, { jobs: jobRunner.list(t.m.id).slice(0, 20).map((j) => jobRunner.view(j, t.m)) });
+      if (mj[2] === "jobs" && mj[3]) {
+        const job = jobRunner.get(mj[3]);
+        if (!job || job.plugin !== t.m.id) return send(res, 404, { error: "그런 작업이 없습니다." });
+        if (!mj[4] && req.method === "GET") return send(res, 200, jobRunner.view(job, t.m));
+        if (mj[4] === "cancel" && req.method === "POST") {
+          jobRunner.cancel(job.id);
+          return send(res, 200, jobRunner.view(job, t.m));
+        }
+        if (mj[4] === "file" && req.method === "GET") return jobRunner.serveFile(res, job, t.m, url.searchParams.get("name"));
+      }
+      return send(res, 404, { error: "없는 주소입니다." });
     }
 
     const mt = url.pathname.match(/^\/api\/tools\/([a-z0-9-]+)\/(start|stop|install|restart|logs|settings|outputs|call)$/);

@@ -73,3 +73,26 @@ input, textarea, select { font: inherit; color: var(--ink-strong); background: v
 .view-img img { max-width: 100%; image-rendering: pixelated; }
 video, audio { width: 100%; }
 .m-model { flex: 1; padding: 8px 10px; font-size: 13px; }
+
+/* 도구 직접 실행 (toolform.js) */
+.m-tool { display: flex; flex-direction: column; gap: 6px; }
+.m-chev { color: var(--muted); font-size: 20px; }
+.m-run { padding: 10px 12px; background: var(--panel); border: 1px solid var(--line-2); border-radius: 12px; }
+.tf-form { display: flex; flex-direction: column; gap: 10px; }
+.tf-field { display: flex; flex-direction: column; gap: 4px; font-size: 14px; }
+.tf-name { color: var(--ink-strong); }
+.tf-req { color: var(--warn); }
+.tf-desc { color: var(--muted); font-size: 12px; }
+.tf-json { font-family: var(--mono); font-size: 12.5px; }
+.tf-actions { display: flex; gap: 8px; align-items: center; margin-top: 12px; flex-wrap: wrap; }
+.tf-status { margin-top: 10px; font-size: 13px; }
+.tf-state.done b { color: var(--ok); } .tf-state.failed, .tf-state.failed b { color: var(--bad); } .tf-state.cancelled b { color: var(--warn); } .tf-state.running b { color: var(--accent); }
+.tf-bar { height: 5px; background: var(--line); border-radius: 3px; overflow: hidden; margin-top: 6px; }
+.tf-bar span { display: block; height: 100%; background: var(--accent); transition: width .3s; }
+@keyframes tf-slide { from { transform: translateX(-100%); } to { transform: translateX(700%); } }
+.tf-results { display: flex; flex-direction: column; gap: 10px; margin-top: 10px; }
+.tf-img { display: flex; flex-direction: column; gap: 3px; color: var(--muted); font-size: 12px; text-decoration: none; }
+.tf-img img { max-width: 100%; border-radius: 8px; background: repeating-conic-gradient(#2a2a2a 0% 25%, #333 0% 50%) 50% / 16px 16px; image-rendering: pixelated; }
+.tf-video { width: 100%; border-radius: 8px; }
+.tf-files { margin: 0; padding-left: 18px; font-size: 13px; }
+.tf-files a { color: var(--accent); }

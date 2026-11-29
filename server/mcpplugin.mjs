@@ -21,7 +21,7 @@ export class McpPluginProcess extends ToolProcess {
     return {
       ...super.view(),
       busy: this.calls,
-      tools: this.tools.map((t) => ({ name: t.name, title: t.title ?? t.annotations?.title ?? t.name, description: t.description ?? "" })),
+      tools: this.tools.map((t) => ({ name: t.name, title: t.title ?? t.annotations?.title ?? t.name, description: t.description ?? "", inputSchema: t.inputSchema ?? null })),
     };
   }
 

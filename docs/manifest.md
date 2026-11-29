@@ -58,7 +58,7 @@
 | `startTimeoutSec` | | 준비를 기다리는 최대 시간 (기본 90초). 넘기면 끕니다. |
 | `env[]` | | 허브 설정 화면에서 받을 값. `name`, `label`, `required`, `secret`(기본 true), `note`. 값은 허브의 `data/settings.local.json`에만 저장되고 실행할 때 환경 변수로 넘어갑니다. |
 | `paid[]` | | 돈이 나가는 HTTP 호출 `{method, path, note}`. 지금은 카드에 보여 주기만 하고, 다음 단계에서 허브가 한 번 더 승인을 받는 데 씁니다. |
-| `files` | | `inputs`, `outputs`(확장자), `outputDir`(결과 폴더, 작업마다 하위 폴더가 생기는 곳), `import`(프로젝트로 가져올 때 기본으로 고를 파일, 예 `["sprites/*", "generated.mp4"]`. `*`는 한 단계만). 프로젝트의 "도구 결과 가져오기"가 씁니다. |
+| `files` | | `inputs`, `outputs`(확장자), `outputDir`(결과 폴더, 작업마다 하위 폴더가 생기는 곳), `import`(프로젝트로 가져올 때 기본으로 고를 파일, 예 `["sprites/*", "generated.mp4"]`. `*`는 한 단계만). 프로젝트의 "도구 결과 가져오기"가 씁니다. MCP 플러그인에서도 같습니다. |
 | `mcp` | | MCP 서버 정보. 없으면 `null`. 다음 단계에서 허브가 모아서 노출할 때 씁니다. |
 | `docs` | | 도구 폴더 안 참고 문서 경로 (예: `AGENTS.md`). |
 

@@ -84,7 +84,7 @@ npm run check:plugin -- <도구 폴더>
 | `error` | 실패하면 `{ "message": "…", "code": "…", "beforeSpend": true }` |
 
 - 실패하면 도구 결과의 `isError`를 `true`로 둡니다.
-- `error.code`: `bad_input`, `approval_required`, `approval_invalid`, `paid_not_allowed`, `missing_key`, `upstream_failed`, `cancelled`, `internal`
+- `error.code`: `bad_input`, `approval_required`, `approval_invalid`, `paid_not_allowed`, `missing_key`, `missing_program`(필요한 PC 프로그램 없음, 예: Chrome·Blender 미설치), `upstream_failed`, `cancelled`, `internal`
 - `beforeSpend`: 돈이 나가기 전에 멈췄으면 `true`. 허브는 이걸 보고 "다시 해도 비용이 안 든다"를 알립니다.
 - 키 값, 받은 토큰은 어디에도 넣지 않습니다.
 

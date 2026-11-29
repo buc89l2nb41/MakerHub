@@ -409,3 +409,24 @@ summary:hover { color: var(--ink); }
 .guide-dlg[open] { display: flex; }
 .guide-view { flex: 1; min-height: 0; overflow: auto; border: 1px solid var(--line-2); border-radius: 8px; padding: 4px 16px; background: var(--panel); max-height: 62vh; }
 .guide-raw { flex: 1; min-height: 50vh; max-height: 62vh; width: 100%; font-family: var(--mono, monospace); font-size: 12px; background: #141414; color: var(--ink); border: 1px solid var(--line-2); border-radius: 8px; padding: 10px; resize: none; }
+
+/* ---------- 도구 직접 실행 (web/m/toolform.js) ---------- */
+.mcp-run { margin: 8px 0 4px; padding: 10px 12px; border: 1px solid var(--line-2); border-radius: 8px; background: var(--panel); }
+.tf-form { display: flex; flex-direction: column; gap: 8px; }
+.tf-field { display: flex; flex-direction: column; gap: 3px; font-size: 12.5px; }
+.tf-name { color: var(--ink-strong); }
+.tf-req { color: var(--warn); }
+.tf-desc { color: var(--muted); font-size: 11.5px; }
+.tf-field textarea.tf-json { font-family: var(--mono, monospace); font-size: 12px; }
+.tf-actions { display: flex; gap: 8px; align-items: center; margin-top: 10px; }
+.tf-status { margin-top: 8px; font-size: 12.5px; }
+.tf-state.done b { color: var(--ok); } .tf-state.failed, .tf-state.failed b { color: var(--bad); } .tf-state.cancelled b { color: var(--warn); } .tf-state.running b { color: var(--accent); }
+.tf-bar { height: 4px; background: var(--line); border-radius: 2px; overflow: hidden; margin-top: 6px; position: relative; }
+.tf-bar span { display: block; height: 100%; background: var(--accent); transition: width .3s; }
+@keyframes tf-slide { from { transform: translateX(-100%); } to { transform: translateX(700%); } }
+.tf-results { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; align-items: flex-start; }
+.tf-img { display: flex; flex-direction: column; gap: 2px; max-width: 220px; text-decoration: none; color: var(--muted); font-size: 11px; }
+.tf-img img { max-width: 220px; max-height: 220px; border-radius: 6px; background: repeating-conic-gradient(#2a2a2a 0% 25%, #333 0% 50%) 50% / 12px 12px; image-rendering: pixelated; }
+.tf-video { max-width: 320px; border-radius: 6px; }
+.tf-files { flex-basis: 100%; margin: 0; padding-left: 18px; font-size: 12px; }
+.tf-files a { color: var(--accent); }

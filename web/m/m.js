@@ -54,6 +54,10 @@ function title(t, back) {
   $("#m-back").hidden = !back;
 }
 $("#m-back").onclick = () => {
+  if (M.view === "project" && M.tab === "tools" && M.toolId) {
+    M.toolId = null;
+    return renderTools();
+  }
   if (M.view === "project" && M.tab === "files" && M.file) {
     M.file = null;
     return renderFiles();
@@ -372,6 +376,7 @@ const STATE = { stopped: "꺼짐", installing: "설치 중", starting: "켜는 �
 async function renderTools() {
   clearTimeout(M.timer);
   if (M.view !== "project" || M.tab !== "tools") return;
+  if (M.toolId) return renderToolDetail();
   try {
     const d = await api("/api/tools");
     setNet(true);
@@ -390,7 +395,13 @@ async function renderTools() {
                 await post(`/api/tools/${t.id}/${t.owned ? "stop" : "start"}`).catch(handleErr);
                 renderTools();
               };
-              return h("div", { class: "m-item" }, h("span", { class: `dot ${t.state}` }), h("span", { class: "t" }, h("b", {}, t.name), h("small", {}, `${STATE[t.state] ?? t.state}${t.message ? " · " + t.message : ""}`)), b);
+              const name = h("span", { class: "t" }, h("b", {}, t.name), h("small", {}, `${STATE[t.state] ?? t.state}${t.kind === "mcp" ? " · 눌러서 실행" : ""}${t.message ? " · " + t.message : ""}`));
+              if (t.kind === "mcp")
+                name.onclick = () => {
+                  M.toolId = t.id;
+                  renderToolDetail();
+                };
+              return h("div", { class: "m-item" }, h("span", { class: `dot ${t.state}` }), name, b);
             }),
           )
         : h("p", { class: "msg" }, "PC에서 연결한 도구가 없습니다."),
@@ -399,6 +410,51 @@ async function renderTools() {
   } catch (e) {
     handleErr(e, () => (M.timer = setTimeout(renderTools, 3000)));
   }
+}
+
+// 플러그인 하나: 도구마다 입력 칸을 펼쳐 실행하고 결과 그림을 봅니다 (toolform.js, PC와 같은 화면 조각).
+async function renderToolDetail() {
+  clearTimeout(M.timer);
+  let t;
+  try {
+    t = (await api("/api/tools")).tools.find((x) => x.id === M.toolId);
+  } catch (e) {
+    return handleErr(e, () => (M.timer = setTimeout(renderToolDetail, 3000)));
+  }
+  if (!t) {
+    M.toolId = null;
+    return renderTools();
+  }
+  title(t.name, true);
+  if (t.state !== "running" || !t.tools?.length) {
+    const b = h("button", { class: "primary", disabled: ["installing", "starting", "stopping"].includes(t.state) }, "켜기");
+    b.onclick = async () => {
+      b.disabled = true;
+      await post(`/api/tools/${t.id}/start`).catch(handleErr);
+    };
+    put(main, h("div", { class: "m-center" }, h("p", { class: "msg" }, `${STATE[t.state] ?? t.state}${t.message ? " · " + t.message : ""}`), h("p", { class: "msg" }, "켜야 도구 목록이 나옵니다."), b));
+    M.timer = setTimeout(renderToolDetail, 2000);
+    return;
+  }
+  put(
+    main,
+    h("div", { class: "m-head" }, "도구"),
+    h(
+      "div",
+      { class: "m-list" },
+      t.tools.map((tool) => {
+        const a = t.actions?.[tool.name] ?? {};
+        const slot = h("div", { class: "m-run", hidden: true });
+        const head = h("button", { class: "m-item" }, h("span", { class: "t" }, h("b", {}, tool.title ?? tool.name), h("small", {}, `${a.paid ? "유료" : "무료"}${tool.description ? " · " + tool.description : ""}`)), h("span", { class: "m-chev" }, "›"));
+        head.onclick = () => {
+          if (!slot.firstChild && window.ToolForm) slot.append(window.ToolForm.runPanel({ plugin: t, tool }));
+          slot.hidden = !slot.hidden;
+        };
+        return h("div", { class: "m-tool" }, head, slot);
+      }),
+    ),
+    h("p", { class: "msg" }, "결과를 프로젝트로 가져오는 것은 PC에서 합니다."),
+  );
 }
 
 // 대화 목록
