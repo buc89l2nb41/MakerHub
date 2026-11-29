@@ -1,0 +1,75 @@
+/* MakerHub 휴대폰 화면. PC 화면과 같은 어두운 색. */
+:root {
+  --bg: #181818; --side: #1f1f1f; --panel: #252525; --hover: #2c2c2c; --line: #2f2f2f; --line-2: #3d3d3d;
+  --ink: #d6d6d6; --ink-strong: #f0f0f0; --muted: #8f8f8f; --accent: #4d8cf5; --ok: #4cc17f; --warn: #e0a84a; --bad: #f0786a;
+  --mono: ui-monospace, "Cascadia Mono", Consolas, monospace;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+html, body { margin: 0; height: 100%; }
+body { background: var(--bg); color: var(--ink); font: 15px/1.5 -apple-system, "Segoe UI", "Malgun Gothic", "Apple SD Gothic Neo", sans-serif; display: flex; flex-direction: column; }
+[hidden] { display: none !important; }
+.grow { flex: 1; }
+button { font: inherit; color: var(--ink); background: var(--panel); border: 1px solid var(--line-2); border-radius: 10px; padding: 10px 14px; }
+button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+button:disabled { opacity: .45; }
+input, textarea, select { font: inherit; color: var(--ink-strong); background: var(--panel); border: 1px solid var(--line-2); border-radius: 10px; padding: 10px 12px; width: 100%; }
+.msg { color: var(--muted); font-size: 13px; margin: 0; }
+.bad { color: var(--bad); }
+
+.m-top { display: flex; align-items: center; gap: 8px; padding: calc(env(safe-area-inset-top) + 8px) 12px 8px; background: var(--side); border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 2; }
+.m-title { font-weight: 600; color: var(--ink-strong); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.m-icon { background: none; border: 0; font-size: 26px; line-height: 1; padding: 0 8px 2px 0; color: var(--ink-strong); }
+.m-net { width: 9px; height: 9px; border-radius: 50%; background: var(--ok); }
+.m-net.off { background: var(--bad); }
+.m-main { flex: 1; min-height: 0; overflow: auto; padding: 12px 12px calc(12px + env(safe-area-inset-bottom)); }
+.m-tabs { display: grid; grid-template-columns: repeat(3, 1fr); background: var(--side); border-top: 1px solid var(--line); padding-bottom: env(safe-area-inset-bottom); }
+.m-tabs button { border: 0; border-radius: 0; background: none; padding: 12px 0; color: var(--muted); font-size: 14px; }
+.m-tabs button.on { color: var(--accent); font-weight: 600; }
+
+.m-center { min-height: 60vh; display: flex; flex-direction: column; justify-content: center; gap: 12px; text-align: center; padding: 0 12px; }
+.m-center h1 { margin: 0; font-size: 22px; color: var(--ink-strong); }
+.m-list { display: flex; flex-direction: column; gap: 8px; }
+.m-item { display: flex; align-items: center; gap: 10px; padding: 12px 14px; background: var(--side); border: 1px solid var(--line); border-radius: 12px; text-align: left; width: 100%; }
+.m-item .t { flex: 1; min-width: 0; }
+.m-item .t b { display: block; color: var(--ink-strong); font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.m-item .t small { color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: block; }
+.m-head { font-size: 12px; color: var(--muted); letter-spacing: .06em; margin: 6px 2px; }
+.dot { width: 10px; height: 10px; border-radius: 50%; background: #555; flex: none; }
+.dot.running, .dot.external { background: var(--ok); }
+.dot.starting, .dot.installing, .dot.stopping, .dot.crashed { background: var(--warn); }
+.dot.error, .dot.conflict { background: var(--bad); }
+
+/* 에이전트 */
+.ag { display: flex; flex-direction: column; height: 100%; }
+.ag-top { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; }
+.ag-top select { flex: 1; padding: 8px 10px; }
+.ag-log { display: flex; flex-direction: column; gap: 10px; padding-bottom: 12px; }
+.ag-user { align-self: flex-end; max-width: 88%; background: var(--panel); border: 1px solid var(--line-2); border-radius: 14px 14px 4px 14px; padding: 8px 12px; white-space: pre-wrap; word-break: break-word; }
+.ag-ai { white-space: pre-wrap; word-break: break-word; line-height: 1.6; }
+.ag-ai code, .ag-code { font-family: var(--mono); font-size: 12.5px; background: #111; border-radius: 4px; }
+.ag-ai code { padding: 0 4px; }
+.ag-code { display: block; padding: 8px 10px; margin: 6px 0; overflow-x: auto; white-space: pre; }
+.ag-tool { font-size: 12.5px; color: var(--muted); }
+.ag-note { font-size: 13px; color: var(--muted); }
+.ag-note.bad { color: var(--bad); white-space: pre-wrap; }
+.ag-ap { border: 1px solid var(--warn); background: #2a2620; border-radius: 12px; padding: 12px; display: flex; flex-direction: column; gap: 8px; }
+.ag-ap b { color: var(--warn); }
+.ag-diff { font-family: var(--mono); font-size: 12px; white-space: pre-wrap; word-break: break-word; border-radius: 6px; padding: 6px 8px; margin: 0; max-height: 260px; overflow: auto; }
+.ag-diff.del { background: rgba(240,120,106,.14); color: #f4b9b1; }
+.ag-diff.add { background: rgba(76,193,127,.14); color: #ace4c3; }
+.ag-ap .row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.ag-ap .row button { padding: 12px; font-size: 16px; }
+.ag-status.ok { color: var(--ok); } .ag-status.bad { color: var(--bad); }
+.ag-compose { position: sticky; bottom: 0; background: var(--bg); padding-top: 8px; display: flex; gap: 8px; align-items: flex-end; }
+.ag-compose textarea { resize: none; min-height: 46px; max-height: 140px; }
+.ag-compose button { flex: none; }
+
+/* 파일 */
+.crumbs { display: flex; gap: 6px; flex-wrap: wrap; font-size: 13px; color: var(--muted); margin-bottom: 8px; }
+.crumbs button { background: none; border: 0; padding: 2px 0; color: var(--accent); }
+.view-text { font-family: var(--mono); font-size: 12.5px; white-space: pre-wrap; word-break: break-word; background: #141414; border: 1px solid var(--line); border-radius: 10px; padding: 10px; margin: 0; }
+.view-img { background: repeating-conic-gradient(#2a2a2a 0% 25%, #333 0% 50%) 50% / 16px 16px; border-radius: 10px; padding: 8px; text-align: center; }
+.view-img img { max-width: 100%; image-rendering: pixelated; }
+video, audio { width: 100%; }
+.m-model { flex: 1; padding: 8px 10px; font-size: 13px; }

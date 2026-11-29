@@ -1,0 +1,39 @@
+{
+  "tools": [
+    {
+      "id": "spritegen",
+      "name": "SpriteGen",
+      "summary": "기준 그림 한 장과 동작 문장으로 8칸 스프라이트를 만듭니다.",
+      "paid": true,
+      "paths": ["D:/Cursor/SpriteGen"]
+    },
+    {
+      "id": "lowpoly-cultivar",
+      "name": "Low Poly Cultivar",
+      "summary": "GLB를 여러 방식으로 줄여 보고, 원본과 비슷한 것 중 가장 가벼운 결과를 고릅니다.",
+      "paid": false,
+      "paths": ["D:/Cursor/LowPolyCultivar"]
+    },
+    {
+      "id": "prompt-asset-forge",
+      "name": "Prompt Asset Forge",
+      "summary": "문장 → 그림 → 3D 모델(GLB)을 만듭니다.",
+      "paid": true,
+      "paths": ["D:/Cursor/PromptAssetForge"]
+    },
+    {
+      "id": "stepcut",
+      "name": "StepCut",
+      "summary": "로컬 프로젝트의 시연 영상을 단계 기록으로 찍고 편집합니다.",
+      "paid": false,
+      "paths": ["D:/Claude/StepCut"]
+    },
+    {
+      "id": "prompt-editor",
+      "name": "Prompt Editor 서버",
+      "summary": "언리얼 Prompt Editor 플러그인의 서버입니다 (상태 확인용).",
+      "paid": false,
+      "paths": ["D:/Cursor/UnrealPrompt/PromptEditor"]
+    }
+  ]
+}

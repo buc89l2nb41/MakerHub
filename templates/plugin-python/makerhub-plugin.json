@@ -1,0 +1,28 @@
+{
+  "manifestVersion": 1,
+  "id": "plugin-python-example",
+  "name": "Python 예제 플러그인",
+  "summary": "약속을 지키는 Python 시작 틀입니다. 단색 PNG 견본을 만듭니다.",
+  "requires": { "python": ">=3.10" },
+  "install": {
+    "check": [".venv/Scripts/python.exe", ".venv/Lib/site-packages/mcp"],
+    "command": "python -m venv .venv && .venv\\Scripts\\python -m pip install -r requirements.txt"
+  },
+  "mcp": { "command": ".venv\\Scripts\\python -m plugin.server" },
+  "env": [],
+  "files": { "outputDir": "outputs", "outputs": ["png", "txt"] },
+  "actions": {
+    "make_swatch": {
+      "paid": false,
+      "produces": ["png"],
+      "test": { "arguments": { "color": "#33aa66", "size": 64 } },
+      "cancelTest": { "arguments": { "color": "#000000", "delay_ms": 4000 } }
+    },
+    "paid_demo": {
+      "paid": true,
+      "produces": ["txt"],
+      "costHint": { "note": "예제라서 실제로는 돈이 나가지 않습니다", "source": "README.md" },
+      "paidTest": { "arguments": { "note": "약속 검사" } }
+    }
+  }
+}

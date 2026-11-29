@@ -1,0 +1,33 @@
+{
+  "id": "puzzle",
+  "name": "퍼즐",
+  "order": 1,
+  "categories": [
+    "tiles"
+  ],
+  "docs": [
+    {
+      "path": "bible/규칙.md",
+      "template": "genre-puzzle-rules.md"
+    },
+    {
+      "path": "bible/스테이지 목록.md",
+      "template": "genre-puzzle-stages.md"
+    }
+  ],
+  "checklist": [
+    {
+      "section": "1. 기획",
+      "items": [
+        {
+          "text": "기본 규칙을 한 화면 설명으로 적었다",
+          "by": "사람"
+        },
+        {
+          "text": "난이도 곡선(스테이지별 새 요소)을 적었다",
+          "by": "사람"
+        }
+      ]
+    }
+  ]
+}

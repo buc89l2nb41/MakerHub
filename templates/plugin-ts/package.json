@@ -1,0 +1,15 @@
+{
+  "name": "makerhub-plugin-ts-example",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "MakerHub 플러그인 약속(contract 1)을 지키는 TypeScript 시작 틀",
+  "engines": { "node": ">=22.18" },
+  "scripts": {
+    "start": "node src/server.ts"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "zod": "^3.25.76"
+  }
+}

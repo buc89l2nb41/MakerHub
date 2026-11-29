@@ -1,0 +1,26 @@
+{
+  "name": "makerhub",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "에셋·영상 제작 도구를 한곳에서 켜고 끄고 탭으로 쓰는 로컬 작업대",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "node server/index.mjs",
+    "check": "node scripts/check-manifests.mjs",
+    "check:plugin": "node scripts/check-plugin.mjs",
+    "desktop": "tauri dev",
+    "desktop:build": "tauri build"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.12.6"
+  },
+  "dependencies": {
+    "@lydell/node-pty": "^1.2.0-beta.18",
+    "@xterm/addon-fit": "^0.11.0",
+    "@xterm/xterm": "^6.0.0",
+    "qrcode-generator": "^2.0.4"
+  }
+}

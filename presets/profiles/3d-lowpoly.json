@@ -1,0 +1,37 @@
+{
+  "id": "3d-lowpoly",
+  "name": "3D 로우폴리",
+  "order": 2,
+  "categories": [
+    "characters",
+    "props",
+    "environment",
+    "ui",
+    "fx",
+    "audio"
+  ],
+  "assetSpecs": {
+    "model": {
+      "format": "glb",
+      "note": "면 수 예산은 아트 방향 문서에 적습니다"
+    }
+  },
+  "preferTools": [
+    "lowpoly-cultivar"
+  ],
+  "checklist": [
+    {
+      "section": "3. 프로덕션",
+      "items": [
+        {
+          "text": "모델마다 면 수 예산을 넘지 않는다",
+          "by": "자동"
+        },
+        {
+          "text": "같은 세트 모델끼리 크기 기준이 맞는다",
+          "by": "AI + 사람"
+        }
+      ]
+    }
+  ]
+}

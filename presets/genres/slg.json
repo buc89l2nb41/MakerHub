@@ -1,0 +1,47 @@
+{
+  "id": "slg",
+  "name": "SLG",
+  "order": 3,
+  "categories": [
+    "units",
+    "icons"
+  ],
+  "docs": [
+    {
+      "path": "bible/유닛 표.md",
+      "template": "genre-slg-units.md"
+    },
+    {
+      "path": "bible/자원과 경제.md",
+      "template": "genre-slg-economy.md"
+    },
+    {
+      "path": "bible/진영.md",
+      "template": "genre-slg-factions.md"
+    }
+  ],
+  "checklist": [
+    {
+      "section": "1. 기획",
+      "items": [
+        {
+          "text": "유닛 표(비용, 능력치, 상성)를 적었다",
+          "by": "사람"
+        },
+        {
+          "text": "자원 흐름(얻는 곳, 쓰는 곳)을 적었다",
+          "by": "사람"
+        }
+      ]
+    },
+    {
+      "section": "3. 프로덕션",
+      "items": [
+        {
+          "text": "같은 진영 유닛끼리 크기와 색 범위가 맞는다",
+          "by": "AI + 사람"
+        }
+      ]
+    }
+  ]
+}

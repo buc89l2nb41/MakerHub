@@ -1,0 +1,38 @@
+{
+  "folders": ["bible/refs", "bible/캐릭터", "assets", "inbox", "exports", ".makerhub"],
+  "docs": [
+    { "path": "README.md", "template": "readme.md" },
+    { "path": "bible/한 줄 소개.md", "template": "one-line.md" },
+    { "path": "bible/아트 방향.md", "template": "art-direction.md" },
+    { "path": "bible/캐릭터/_틀.md", "template": "character.md" }
+  ],
+  "gitignore": [".makerhub/", "Thumbs.db", "desktop.ini"],
+  "checklist": [
+    { "section": "1. 기획", "items": [
+      { "text": "한 줄 소개를 썼다 (bible/한 줄 소개.md)", "by": "사람" },
+      { "text": "핵심 재미를 한 문장으로 적었다", "by": "사람" },
+      { "text": "목표 플랫폼을 정했다", "by": "사람" },
+      { "text": "아트 방향 문서와 참고 그림이 있다", "by": "자동" },
+      { "text": "만들 것 / 안 만들 것 목록을 적었다", "by": "사람" }
+    ]},
+    { "section": "2. 프로토타입", "items": [
+      { "text": "핵심 반복 동작이 회색 상자로 돌아간다", "by": "사람" },
+      { "text": "첫 플레이테스트를 하고 의견을 적었다", "by": "사람" }
+    ]},
+    { "section": "3. 프로덕션", "items": [
+      { "text": "에셋 목록을 만들었다", "by": "사람" },
+      { "text": "승인된 에셋이 모두 규격 검사를 통과했다", "by": "자동" },
+      { "text": "승인된 에셋이 모두 엔진에 들어갔다", "by": "자동" }
+    ]},
+    { "section": "4. 다듬기", "items": [
+      { "text": "효과음과 배경음을 넣었다", "by": "사람" },
+      { "text": "UI 문구를 한 번 다듬었다", "by": "사람" },
+      { "text": "성능 목표(프레임, 용량)를 정하고 재 봤다", "by": "사람" }
+    ]},
+    { "section": "5. 출시 준비", "items": [
+      { "text": "배포용 빌드가 만들어진다", "by": "자동" },
+      { "text": "스토어 자료(스크린샷, 소개 문구)를 준비했다", "by": "사람" },
+      { "text": "AI 생성 에셋 목록과 사용한 모델·도구의 이용 조건을 확인했다", "by": "AI + 사람" }
+    ]}
+  ]
+}

@@ -1,0 +1,61 @@
+{
+  "manifestVersion": 1,
+  "id": "plugin-ts-example",
+  "name": "TS 예제 플러그인",
+  "summary": "약속을 지키는 TypeScript 시작 틀입니다. 색 견본 SVG를 만듭니다.",
+  "requires": {
+    "node": ">=22.18"
+  },
+  "install": {
+    "check": [
+      "node_modules/@modelcontextprotocol/sdk"
+    ],
+    "command": "npm install"
+  },
+  "mcp": {
+    "command": "node src/server.ts"
+  },
+  "env": [],
+  "files": {
+    "outputDir": "outputs",
+    "outputs": [
+      "svg",
+      "txt"
+    ]
+  },
+  "actions": {
+    "make_swatch": {
+      "paid": false,
+      "produces": [
+        "svg"
+      ],
+      "test": {
+        "arguments": {
+          "color": "#3366ff",
+          "label": "파랑"
+        }
+      },
+      "cancelTest": {
+        "arguments": {
+          "color": "#000000",
+          "delayMs": 4000
+        }
+      }
+    },
+    "paid_demo": {
+      "paid": true,
+      "produces": [
+        "txt"
+      ],
+      "costHint": {
+        "note": "예제라서 실제로는 돈이 나가지 않습니다",
+        "source": "README.md"
+      },
+      "paidTest": {
+        "arguments": {
+          "note": "약속 검사"
+        }
+      }
+    }
+  }
+}

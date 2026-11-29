@@ -1,0 +1,470 @@
+// MakerHub 휴대폰 화면. 허브의 휴대폰 입구(Tailscale 주소)로만 열립니다.
+// PC의 [휴대폰] 창에서 체크한 Tailscale 기기만 들어옵니다 (쿠키·QR 없음).
+const $ = (s, el = document) => el.querySelector(s);
+const h = (tag, attrs = {}, ...kids) => {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (k === "class") el.className = v;
+    else if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
+    else if (v !== false && v != null) el.setAttribute(k, v === true ? "" : v);
+  }
+  for (const kid of kids.flat()) if (kid != null) el.append(kid.nodeType ? kid : String(kid));
+  return el;
+};
+const put = (el, ...kids) => el.replaceChildren(...kids.flat().filter((k) => k != null));
+
+async function api(path, opts = {}) {
+  const res = await fetch(path, {
+    method: opts.method ?? (opts.body ? "POST" : "GET"),
+    headers: opts.body ? { "content-type": "application/json" } : {},
+    body: opts.body ? JSON.stringify(opts.body) : undefined,
+    credentials: "same-origin",
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw Object.assign(new Error(data.error ?? `HTTP ${res.status}`), { status: res.status, code: data.code, device: data.device });
+  return data;
+}
+const post = (p, b = {}) => api(p, { method: "POST", body: b });
+
+// 개인정보 보호가 강한 브라우저(DuckDuckGo 등)는 저장소 접근을 막아 오류를 낼 수 있어 감쌉니다.
+const store = {
+  get(k) {
+    try {
+      return localStorage.getItem(k);
+    } catch {
+      return null;
+    }
+  },
+  set(k, v) {
+    try {
+      localStorage.setItem(k, v);
+    } catch {}
+  },
+};
+const M = { view: "home", tab: "agent", project: null, after: 0, timer: null, engine: store.get("mh.engine") || "claude", dir: "", file: null, cur: null };
+const main = $("#m-main");
+
+function setNet(ok) {
+  $("#m-net").className = `m-net${ok ? "" : " off"}`;
+  $("#m-net").title = ok ? "연결됨" : "연결이 끊겼습니다. 다시 붙는 중…";
+}
+
+function title(t, back) {
+  $("#m-title").textContent = t;
+  $("#m-back").hidden = !back;
+}
+$("#m-back").onclick = () => {
+  if (M.view === "project" && M.tab === "files" && M.file) {
+    M.file = null;
+    return renderFiles();
+  }
+  if (M.view === "project" && M.tab === "files" && M.dir) {
+    M.dir = M.dir.split("/").slice(0, -1).join("/");
+    return renderFiles();
+  }
+  showHome();
+};
+
+// ---------- 허락되지 않은 기기 ----------
+function showNotAllowed(e) {
+  title("MakerHub", false);
+  $("#m-tabs").hidden = true;
+  const again = h("button", { class: "primary", onclick: () => start() }, "다시 확인");
+  put(
+    main,
+    h(
+      "div",
+      { class: "m-center" },
+      h("h1", {}, "아직 허락되지 않은 기기입니다"),
+      h("p", { class: "msg" }, e.device ? `PC의 MakerHub [휴대폰] 창에서 [QR로 연결]을 눌러 이 휴대폰으로 찍거나, 목록의 '${e.device}'에 체크한 뒤 [다시 확인]을 눌러 주세요.` : e.message),
+      again,
+    ),
+  );
+}
+
+// ---------- 처음: 프로젝트 목록 ----------
+async function showHome() {
+  M.view = "home";
+  clearTimeout(M.timer);
+  title("프로젝트", false);
+  $("#m-tabs").hidden = true;
+  put(main, h("p", { class: "msg" }, "불러오는 중…"));
+  try {
+    const d = await api("/api/projects");
+    setNet(true);
+    const items = d.recent.filter((r) => !r.missing);
+    put(
+      main,
+      h("div", { class: "m-head" }, "최근 프로젝트"),
+      items.length
+        ? h(
+            "div",
+            { class: "m-list" },
+            items.map((r) =>
+              h(
+                "button",
+                { class: "m-item", onclick: () => openProject(r.dir) },
+                h("span", { class: "t" }, h("b", {}, r.name ?? "(이름 없음)"), h("small", {}, r.dir)),
+                d.current?.dir === r.dir ? h("span", { class: "msg" }, "열림") : null,
+              ),
+            ),
+          )
+        : h("p", { class: "msg" }, "PC에서 먼저 프로젝트를 만들거나 열어 주세요."),
+    );
+  } catch (e) {
+    handleErr(e);
+  }
+}
+
+async function openProject(dir) {
+  try {
+    await post("/api/projects/open", { dir });
+    const d = await api("/api/projects");
+    M.cur = d.current;
+    M.view = "project";
+    M.after = 0;
+    M.dir = "";
+    M.file = null;
+    showTab(M.tab);
+  } catch (e) {
+    handleErr(e);
+  }
+}
+
+function showTab(tab) {
+  M.tab = tab;
+  clearTimeout(M.timer);
+  $("#m-tabs").hidden = false;
+  for (const b of document.querySelectorAll(".m-tabs button")) b.classList.toggle("on", b.dataset.tab === tab);
+  title(M.cur?.config?.name ?? "프로젝트", true);
+  if (tab === "agent") renderAgent();
+  else if (tab === "files") renderFiles();
+  else renderTools();
+}
+for (const b of document.querySelectorAll(".m-tabs button")) b.onclick = () => showTab(b.dataset.tab);
+
+// ---------- 에이전트 ----------
+let agentEls = null;
+function renderAgent() {
+  M.after = 0;
+  const sel = h("select", {});
+  const log = h("div", { class: "ag-log" });
+  const box = h("textarea", { rows: 1, placeholder: "에이전트에게 말하기" });
+  const send = h("button", { class: "primary" }, "보내기");
+  const newBtn = h("button", {}, "새 대화");
+  const model = h("select", { class: "m-model" });
+  const convSel = h("select", { class: "m-model" });
+  convSel.onchange = async () => {
+    try {
+      await post("/api/agent/switch", { id: convSel.value });
+      renderAgent();
+    } catch (e) {
+      handleErr(e);
+      loadPhoneConvs(convSel);
+    }
+  };
+  sel.onchange = () => {
+    M.engine = sel.value;
+    store.set("mh.engine", M.engine);
+    loadPhoneModels(model);
+  };
+  model.onchange = async () => {
+    try {
+      await post("/api/agent/model", { engine: M.engine, model: model.value });
+    } catch (e) {
+      handleErr(e);
+    }
+  };
+  newBtn.onclick = async () => {
+    await post("/api/agent/new").catch(handleErr);
+    renderAgent();
+  };
+  send.onclick = async () => {
+    if (agentEls.running) {
+      await post("/api/agent/stop").catch(handleErr);
+      return pollAgent();
+    }
+    const text = box.value.trim();
+    if (!text) return;
+    try {
+      await post("/api/agent/send", { engine: M.engine, text });
+      box.value = "";
+      pollAgent();
+    } catch (e) {
+      log.append(h("div", { class: "ag-note bad" }, e.message));
+    }
+  };
+  box.addEventListener("input", () => {
+    box.style.height = "auto";
+    box.style.height = Math.min(140, box.scrollHeight) + "px";
+  });
+  agentEls = { sel, model, convSel, conv: null, log, box, send, cur: null, items: new Map(), running: false };
+  put(main, h("div", { class: "ag" }, h("div", { class: "ag-top" }, convSel, newBtn), h("div", { class: "ag-top" }, sel, model), log, h("div", { class: "ag-compose" }, box, send)));
+  loadPhoneConvs(convSel);
+  pollAgent(true);
+}
+
+function rich(el, text) {
+  const parts = text.replace(/^\s+/, "").split(/```[^\n]*\n?/);
+  put(
+    el,
+    parts.map((part, i) => {
+      if (i % 2) return h("code", { class: "ag-code" }, part.replace(/\n$/, ""));
+      const span = h("span", {});
+      for (const seg of part.split(/(`[^`\n]+`|\*\*[^*\n]+\*\*)/)) {
+        if (!seg) continue;
+        if (seg.startsWith("`") && seg.endsWith("`")) span.append(h("code", {}, seg.slice(1, -1)));
+        else if (seg.startsWith("**") && seg.endsWith("**")) span.append(h("b", {}, seg.slice(2, -2)));
+        else span.append(seg);
+      }
+      return span;
+    }),
+  );
+}
+
+function relPath(p) {
+  const root = (M.cur?.dir ?? "").replace(/\\/g, "/").toLowerCase();
+  const n = String(p ?? "").replace(/\\/g, "/");
+  return root && n.toLowerCase().startsWith(root + "/") ? n.slice(root.length + 1) : n;
+}
+
+function addEvent(ev) {
+  const A = agentEls;
+  if (ev.kind === "text") {
+    if (!A.cur) {
+      A.cur = { el: h("div", { class: "ag-ai" }), text: "" };
+      A.log.append(A.cur.el);
+    }
+    A.cur.text += ev.text;
+    rich(A.cur.el, A.cur.text);
+    return;
+  }
+  if (ev.kind === "turn") return;
+  A.cur = null;
+  if (ev.kind === "user") A.log.append(h("div", { class: "ag-user" }, ev.text));
+  else if (ev.kind === "tool") A.log.append(h("div", { class: "ag-tool" }, `${ev.name} ${relPath(ev.detail)}`));
+  else if (ev.kind === "tool-error" || ev.kind === "error") A.log.append(h("div", { class: "ag-note bad" }, ev.text));
+  else if (ev.kind === "info") A.log.append(h("div", { class: "ag-note" }, ev.text));
+  else if (ev.kind === "approval") {
+    const inp = ev.input ?? {};
+    const file = relPath(inp.file_path ?? inp.path ?? "");
+    const prev = [];
+    if (ev.tool === "Write") prev.push(h("pre", { class: "ag-diff add" }, String(inp.content ?? "").slice(0, 3000)));
+    else if (ev.tool === "Edit" || ev.tool === "MultiEdit")
+      for (const e of (ev.tool === "MultiEdit" ? inp.edits ?? [] : [inp]).slice(0, 4))
+        prev.push(h("pre", { class: "ag-diff del" }, String(e.old_string ?? "").slice(0, 1500)), h("pre", { class: "ag-diff add" }, String(e.new_string ?? "").slice(0, 1500)));
+    else if (ev.tool === "Delete") prev.push(h("pre", { class: "ag-diff del" }, String(inp.content ?? "").slice(0, 1500) || "(빈 파일)"));
+    else if (ev.tool === "Binary") prev.push(h("p", { class: "msg" }, inp.note ?? "글이 아닌 파일입니다."));
+    const status = h("span", { class: "ag-status" });
+    const yes = h("button", { class: "primary" }, "승인");
+    const no = h("button", {}, "거절");
+    const decide = async (allow) => {
+      yes.disabled = no.disabled = true;
+      try {
+        await post("/api/agent/decide", { id: ev.id, allow });
+        pollAgent();
+      } catch (e) {
+        status.textContent = e.message;
+      }
+    };
+    yes.onclick = () => decide(true);
+    no.onclick = () => decide(false);
+    const row = h("div", { class: "row" }, yes, no);
+    A.items.set(ev.id, { row, status });
+    A.log.append(h("div", { class: "ag-ap" }, h("b", {}, "승인 필요"), h("span", {}, file ? `${file} 파일을 ${ev.tool === "Write" || (ev.tool === "Binary" && ev.op === "add") ? "새로 쓰려고" : ev.tool === "Delete" ? "지우려고" : "고치려고"} 합니다` : `${ev.tool} 사용`), ...prev, row, status));
+    navigator.vibrate?.(80);
+  } else if (ev.kind === "approval-result") {
+    const it = A.items.get(ev.id);
+    if (it) {
+      it.row.remove();
+      it.status.textContent = ev.allow ? "승인했습니다" : "거절됐습니다";
+      it.status.className = `ag-status ${ev.allow ? "ok" : "bad"}`;
+    }
+  }
+}
+
+async function pollAgent(fresh = false) {
+  clearTimeout(M.timer);
+  if (M.view !== "project" || M.tab !== "agent" || !agentEls) return;
+  try {
+    const s = await api(`/api/agent/state?after=${M.after}${fresh ? "&fresh=1" : ""}`);
+    setNet(true);
+    const A = agentEls;
+    // PC나 다른 곳에서 대화를 바꿨으면 다시 그립니다.
+    if (s.conv?.id && A.conv && A.conv !== s.conv.id) return renderAgent();
+    if (s.conv?.id && !A.conv) A.conv = s.conv.id;
+    if (!A.sel.options.length) {
+      put(A.sel, Object.entries(s.engines).map(([id, x]) => h("option", { value: id, disabled: !x.available }, `${x.name}${!x.loggedIn ? " (로그인 필요)" : ""}${x.canWrite ? "" : " · 읽기 전용"}`)));
+      if (!s.engines[M.engine]?.available) M.engine = Object.keys(s.engines).find((k) => s.engines[k].available) ?? "claude";
+      A.sel.value = M.engine;
+      loadPhoneModels(A.model);
+    }
+    const nearBottom = main.scrollTop + main.clientHeight >= main.scrollHeight - 120;
+    for (const ev of s.events) {
+      addEvent(ev);
+      M.after = ev.seq;
+    }
+    if (s.events.length && nearBottom) main.scrollTop = main.scrollHeight;
+    A.running = s.running;
+    A.send.textContent = s.running ? "멈추기" : "보내기";
+    A.send.className = s.running ? "" : "primary";
+    if (!A.log.childElementCount) A.log.append(h("p", { class: "msg" }, "이 프로젝트에 대해 물어보거나 시킵니다. 파일을 고치려 하면 여기 승인 카드가 뜹니다."));
+    M.timer = setTimeout(pollAgent, s.running || s.pending?.length ? 700 : 2500);
+  } catch (e) {
+    handleErr(e, () => (M.timer = setTimeout(pollAgent, 3000)));
+  }
+}
+
+// ---------- 파일 (보기 전용) ----------
+const fileUrl = (p) => `/api/project/file?path=${encodeURIComponent(p)}`;
+async function renderFiles() {
+  title(M.cur?.config?.name ?? "파일", true);
+  const crumbs = h("div", { class: "crumbs" }, h("button", { onclick: () => ((M.dir = ""), (M.file = null), renderFiles()) }, "프로젝트"));
+  const parts = (M.file ?? M.dir).split("/").filter(Boolean);
+  parts.forEach((p, i) => {
+    crumbs.append(h("span", {}, "/"));
+    const path = parts.slice(0, i + 1).join("/");
+    crumbs.append(i === parts.length - 1 ? h("span", {}, p) : h("button", { onclick: () => ((M.dir = path), (M.file = null), renderFiles()) }, p));
+  });
+  if (M.file) {
+    put(main, crumbs, h("p", { class: "msg" }, "불러오는 중…"));
+    try {
+      const meta = await api(`${fileUrl(M.file)}&meta=1`);
+      let view;
+      if (meta.kind === "text") {
+        const res = await fetch(fileUrl(M.file));
+        view = h("pre", { class: "view-text" }, (await res.text()).slice(0, 200000));
+      } else if (meta.kind === "image") view = h("div", { class: "view-img" }, h("img", { src: `${fileUrl(M.file)}&t=${meta.mtime}`, alt: "" }));
+      else if (meta.kind === "video") view = h("video", { src: fileUrl(M.file), controls: true, playsinline: true });
+      else if (meta.kind === "audio") view = h("audio", { src: fileUrl(M.file), controls: true });
+      else view = h("p", { class: "msg" }, "휴대폰에서 미리 볼 수 없는 파일입니다.");
+      put(main, crumbs, view);
+    } catch (e) {
+      handleErr(e);
+    }
+    return;
+  }
+  put(main, crumbs, h("p", { class: "msg" }, "불러오는 중…"));
+  try {
+    const d = await api(`/api/project/dir?path=${encodeURIComponent(M.dir)}`);
+    setNet(true);
+    const list = h(
+      "div",
+      { class: "m-list" },
+      d.entries
+        .filter((e) => e.name !== ".gitkeep")
+        .map((e) =>
+          h(
+            "button",
+            { class: "m-item", onclick: () => (e.dir ? ((M.dir = e.path), renderFiles()) : ((M.file = e.path), renderFiles())) },
+            h("span", { class: "t" }, h("b", {}, `${e.dir ? "📁 " : ""}${e.name}`), e.dir ? null : h("small", {}, `${e.size > 1048576 ? (e.size / 1048576).toFixed(1) + "MB" : Math.max(1, Math.round(e.size / 1024)) + "KB"}`)),
+          ),
+        ),
+    );
+    put(main, crumbs, d.entries.length ? list : h("p", { class: "msg" }, "비어 있습니다."));
+  } catch (e) {
+    handleErr(e);
+  }
+}
+
+// ---------- 도구 ----------
+const STATE = { stopped: "꺼짐", installing: "설치 중", starting: "켜는 중", running: "켜짐", stopping: "끄는 중", crashed: "다시 켜는 중", external: "켜짐 (허브 밖)", conflict: "포트 충돌", error: "문제 있음" };
+async function renderTools() {
+  clearTimeout(M.timer);
+  if (M.view !== "project" || M.tab !== "tools") return;
+  try {
+    const d = await api("/api/tools");
+    setNet(true);
+    put(
+      main,
+      h("div", { class: "m-head" }, "제작 도구"),
+      d.tools.length
+        ? h(
+            "div",
+            { class: "m-list" },
+            d.tools.map((t) => {
+              const busy = ["installing", "starting", "stopping", "crashed"].includes(t.state);
+              const b = h("button", { class: t.owned ? "" : "primary", disabled: busy || t.state === "external" }, t.owned ? "끄기" : "켜기");
+              b.onclick = async () => {
+                b.disabled = true;
+                await post(`/api/tools/${t.id}/${t.owned ? "stop" : "start"}`).catch(handleErr);
+                renderTools();
+              };
+              return h("div", { class: "m-item" }, h("span", { class: `dot ${t.state}` }), h("span", { class: "t" }, h("b", {}, t.name), h("small", {}, `${STATE[t.state] ?? t.state}${t.message ? " · " + t.message : ""}`)), b);
+            }),
+          )
+        : h("p", { class: "msg" }, "PC에서 연결한 도구가 없습니다."),
+    );
+    M.timer = setTimeout(renderTools, 2000);
+  } catch (e) {
+    handleErr(e, () => (M.timer = setTimeout(renderTools, 3000)));
+  }
+}
+
+// 대화 목록
+async function loadPhoneConvs(sel) {
+  try {
+    const { sessions } = await api("/api/agent/sessions");
+    put(sel, sessions.map((c) => h("option", { value: c.id }, `${c.current ? "● " : ""}${c.title}${c.messages ? ` (${c.messages})` : ""}`)));
+    sel.value = sessions.find((c) => c.current)?.id ?? "";
+  } catch {}
+}
+
+// 모델 목록 (PC와 같은 설정을 씁니다)
+let phoneModels = null;
+async function loadPhoneModels(sel) {
+  try {
+    phoneModels ??= await api("/api/agent/models");
+    const info = phoneModels[M.engine];
+    const list = info?.list?.length ? info.list : [{ id: "", label: "기본" }];
+    put(sel, list.map((x) => h("option", { value: x.id }, `모델: ${x.label}`)));
+    sel.value = info?.current ?? "";
+  } catch {}
+}
+
+// ---------- 오류·끊김 ----------
+let netFails = 0;
+function handleErr(e, retry) {
+  if (e.status === 401 || e.code === "not_allowed") return showNotAllowed(e);
+  if (e instanceof TypeError || !e.status) {
+    // 지하철 터널 등으로 끊김: 표시만 바꾸고 다시 시도합니다. 화면이 비어 있으면 이유를 보여 줍니다.
+    setNet(false);
+    netFails += 1;
+    if (!main.querySelector(".m-item, .ag, .view-text, .m-center")) put(main, h("div", { class: "m-center" }, h("h1", {}, "PC에 연결하는 중…"), h("p", { class: "msg" }, `PC와 휴대폰의 Tailscale이 켜져 있는지 확인해 주세요. (${netFails}번째 시도: ${e.message})`)));
+    if (netFails === 3) window.__mhReport?.(`연결 실패 3번: ${e.message}`);
+    return retry?.();
+  }
+  netFails = 0;
+  setNet(true);
+  alert(e.message);
+}
+
+async function start() {
+  // PC의 QR로 들어왔으면 그 번호로 이 기기를 체크받고, 주소에서 번호를 지웁니다.
+  const pm = (location.search + location.hash).match(/pair=([A-Za-z0-9_-]+)/);
+  if (pm) {
+    history.replaceState(null, "", "/m/");
+    put(main, h("p", { class: "msg" }, "이 휴대폰을 연결하는 중…"));
+    try {
+      await post("/api/remote/pair", { code: pm[1] });
+    } catch (e) {
+      if (e.status === 400) {
+        title("MakerHub", false);
+        return put(main, h("div", { class: "m-center" }, h("h1", {}, "연결하지 못했습니다"), h("p", { class: "msg bad" }, e.message), h("button", { class: "primary", onclick: () => start() }, "다시 확인")));
+      }
+      return handleErr(e, () => setTimeout(start, 3000));
+    }
+  }
+  try {
+    await api("/api/remote/me");
+    const d = await api("/api/projects");
+    if (d.current && !d.current.error) {
+      M.cur = d.current;
+      M.view = "project";
+      showTab(M.tab);
+    } else showHome();
+  } catch (e) {
+    handleErr(e, () => setTimeout(start, 3000));
+  }
+}
+start();

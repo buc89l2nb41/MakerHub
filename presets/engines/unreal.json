@@ -1,0 +1,28 @@
+{
+  "id": "unreal",
+  "name": "Unreal",
+  "order": 1,
+  "folders": [
+    "exports/unreal"
+  ],
+  "checklist": [
+    {
+      "section": "3. 프로덕션",
+      "items": [
+        {
+          "text": "에셋을 Unreal 프로젝트로 가져오는 경로를 정했다",
+          "by": "사람"
+        }
+      ]
+    },
+    {
+      "section": "5. 출시 준비",
+      "items": [
+        {
+          "text": "패키징 빌드가 성공한다",
+          "by": "자동"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,687 @@
+// 에이전트 창: Claude Code 또는 Cursor Agent CLI를 메시지마다 실행하고, stream-json 출력을 화면용 사건(event)으로 바꿉니다.
+// - Claude Code: 읽기는 바로, 파일 고치기·쓰기는 허브의 승인 도구(MCP, agent-mcp.mjs)를 거쳐 사람이 승인한 것만.
+//   명령 실행과 인터넷 접근은 막습니다.
+// - Cursor Agent: 승인 훅이 없어서 프로젝트 복사본(server/shadow.mjs)에서 일하게 하고, 끝난 뒤 바뀐 파일을 하나씩 승인받아 승인한 것만 프로젝트에 옮깁니다.
+// 대화마다 세션 ID와 최근 사건을 프로젝트의 .makerhub/agent/<대화 번호>.json에 남겨 이어서 대화합니다.
+import { spawn, execFile } from "node:child_process";
+import { existsSync, readdirSync, readFileSync, writeFileSync, mkdirSync, statSync, renameSync, rmSync } from "node:fs";
+import path from "node:path";
+import { randomBytes, createHash } from "node:crypto";
+import { Shadow } from "./shadow.mjs";
+import { killTree } from "./sys.mjs";
+
+const IS_WIN = process.platform === "win32";
+
+// ---------- 실행 파일 찾기 ----------
+function newestDir(dir, re) {
+  if (!existsSync(dir)) return null;
+  const dirs = readdirSync(dir, { withFileTypes: true })
+    .filter((e) => e.isDirectory() && re.test(e.name))
+    .map((e) => ({ name: e.name, t: statSync(path.join(dir, e.name)).mtimeMs }))
+    .sort((a, b) => b.name.localeCompare(a.name, "en", { numeric: true }) || b.t - a.t);
+  return dirs[0] ? path.join(dir, dirs[0].name) : null;
+}
+
+export function findClaude() {
+  const env = process.env.MAKERHUB_CLAUDE;
+  if (env && existsSync(env)) return env;
+  const home = process.env.USERPROFILE ?? process.env.HOME ?? "";
+  const cands = [path.join(home, ".local", "bin", IS_WIN ? "claude.exe" : "claude")];
+  // Claude 데스크톱 앱에 들어 있는 Claude Code
+  const bundle = newestDir(path.join(process.env.APPDATA ?? "", "Claude", "claude-code"), /^\d+\.\d+\.\d+$/);
+  if (bundle)
+    for (const sub of readdirSync(bundle, { withFileTypes: true }).filter((e) => e.isDirectory()))
+      cands.push(path.join(bundle, sub.name, IS_WIN ? "claude.exe" : "claude"));
+  for (const dir of (process.env.PATH ?? "").split(path.delimiter)) cands.push(path.join(dir, IS_WIN ? "claude.exe" : "claude"));
+  return cands.find((p) => p && existsSync(p)) ?? null;
+}
+
+export function findCursor() {
+  // 시험용: MAKERHUB_CURSOR가 .mjs/.js면 Node로 실행하는 가짜 CLI로 봅니다.
+  const fake = process.env.MAKERHUB_CURSOR;
+  if (fake && /\.m?js$/i.test(fake) && existsSync(fake)) return { node: process.execPath, index: fake };
+  const root = path.join(process.env.LOCALAPPDATA ?? "", "cursor-agent");
+  const v = newestDir(path.join(root, "versions"), /^\d{4}\.\d{1,2}\.\d{1,2}(-\d{2}-\d{2}-\d{2})?-[a-f0-9]+$/);
+  if (!v) return null;
+  const node = path.join(v, IS_WIN ? "node.exe" : "node");
+  const index = path.join(v, "index.js");
+  return existsSync(node) && existsSync(index) ? { node, index } : null;
+}
+
+// MAKERHUB_CLAUDE가 .mjs/.js면 Node로 실행합니다 (AI를 부르지 않는 가짜 CLI로 흐름을 시험할 때 씀).
+function claudeCmd(exe, args) {
+  return /\.m?js$/i.test(exe) ? { cmd: process.execPath, args: [exe, ...args] } : { cmd: exe, args };
+}
+
+function run(cmd, args, timeout = 15000) {
+  return new Promise((resolve) =>
+    execFile(cmd, args, { windowsHide: true, timeout, encoding: "utf8", env: { ...process.env, CURSOR_INVOKED_AS: "agent" } }, (err, out, errOut) =>
+      resolve({ ok: !err, out: String(out ?? "") + String(errOut ?? "") }),
+    ),
+  );
+}
+
+// 로그인 상태 (30초 캐시). 계정 정보는 화면에 넘기지 않습니다.
+let engineCache = { at: 0, value: null };
+export async function engineStatus(force = false) {
+  if (!force && engineCache.value && Date.now() - engineCache.at < 30000) return engineCache.value;
+  const claude = findClaude();
+  const cursor = findCursor();
+  const value = {
+    claude: { name: "Claude Code", available: Boolean(claude), path: claude, loggedIn: false, canWrite: true },
+    cursor: { name: "Cursor Agent", available: Boolean(cursor), path: cursor?.index ?? null, loggedIn: false, canWrite: true, reviewAfter: true },
+  };
+  if (claude) {
+    const c = claudeCmd(claude, ["auth", "status"]);
+    const r = await run(c.cmd, c.args);
+    try {
+      value.claude.loggedIn = Boolean(JSON.parse(r.out.slice(r.out.indexOf("{"))).loggedIn);
+    } catch {}
+    value.claude.loginCommand = loginCommandLine("claude");
+  }
+  if (cursor) {
+    const r = await run(cursor.node, [cursor.index, "status"]);
+    value.cursor.loggedIn = /logged in/i.test(r.out) && !/not logged in/i.test(r.out);
+    value.cursor.loginCommand = loginCommandLine("cursor");
+  }
+  engineCache = { at: Date.now(), value };
+  return value;
+}
+
+const SYSTEM_PROMPT = [
+  "당신은 MakerHub 안에서 게임 프로젝트 폴더 하나를 돕는 에이전트입니다. 사용자는 한국어를 씁니다. 쉬운 존댓말(~합니다)로 짧고 분명하게 답합니다.",
+  "프로젝트 폴더 구조: makerhub.json(설정), bible/(기획 문서: 한 줄 소개, 아트 방향, 캐릭터 등), assets/<분류>/<에셋>/v<번호>/ + asset.json(에셋과 출처), checklist.md(체크리스트), inbox/, exports/.",
+  "파일을 읽는 것은 바로 됩니다. 파일을 고치거나 새로 쓰려면 Edit/Write를 쓰고, 사람이 화면에서 승인해야 적용됩니다. 거절되면 이유를 묻거나 다른 방법을 제안합니다.",
+  "명령 실행과 인터넷 접근은 할 수 없습니다. 명령이 필요하면 직접 실행하지 말고 ```powershell 코드 블록으로 제안합니다(이 PC는 Windows PowerShell입니다). 사용자는 블록의 [터미널에서 실행] 버튼으로 실행하고, 결과를 [에이전트에게] 버튼으로 다시 보내 줍니다. 한 블록에는 함께 실행할 명령만 넣습니다.",
+  "돈이 드는 생성 도구(이미지·영상 생성 등)는 아직 부를 수 없으니, 필요하면 어떤 도구로 무엇을 만들지 제안만 합니다.",
+  "숫자는 파일에서 실제로 확인한 것만 말하고, 모르면 모른다고 합니다. 과장하지 않습니다.",
+].join("\n");
+
+// ---------- 대화 하나 (프로젝트 하나) ----------
+// ---------- 모델 고르기 ----------
+// Claude Code는 모델 목록 명령이 없어서, CLI가 받는 짧은 이름(늘 최신 모델을 가리킴)을 씁니다.
+export const CLAUDE_MODELS = [
+  { id: "", label: "기본 (계정 설정대로)" },
+  { id: "fable", label: "Fable (최신)" },
+  { id: "opus", label: "Opus (최신)" },
+  { id: "sonnet", label: "Sonnet (최신)" },
+  { id: "haiku", label: "Haiku (최신, 빠름)" },
+];
+const MODEL_RE = /^[A-Za-z0-9._:\-\[\]=,]{1,120}$/;
+export const validModel = (m) => m === "" || MODEL_RE.test(m);
+
+// Cursor Agent는 계정마다 쓸 수 있는 모델이 달라 CLI에 물어봅니다 (10분 저장).
+let cursorModelCache = null;
+export async function cursorModels(force = false) {
+  if (!force && cursorModelCache && Date.now() - cursorModelCache.at < 10 * 60 * 1000) return cursorModelCache.value;
+  const c = findCursor();
+  if (!c) return { list: [], error: "Cursor Agent를 이 PC에서 찾지 못했습니다." };
+  const r = await run(c.node, [c.index, "--list-models"], 40000);
+  const list = [];
+  for (const line of r.out.split(/\r?\n/)) {
+    const m = line.replace(/[\u200b\u200c\u200d\ufeff]/g, "").match(/^\s*([A-Za-z0-9._:\-\[\]=,]+)\s+-\s+(.+?)\s*$/);
+    if (m) list.push({ id: m[1] === "auto" ? "" : m[1], label: m[1] === "auto" ? `${m[2]} (Cursor가 고름)` : m[2].replace(/\s+/g, " ") });
+  }
+  const value = list.length ? { list } : { list: [{ id: "", label: "기본 (Cursor가 고름)" }], error: /log ?in|auth/i.test(r.out) ? "로그인한 뒤에 모델 목록을 볼 수 있습니다." : "모델 목록을 읽지 못했습니다." };
+  if (list.length) cursorModelCache = { at: Date.now(), value };
+  return value;
+}
+
+// Cursor 복사본에만 넣는 규칙 파일. 프로젝트에는 들어가지 않습니다.
+const CURSOR_RULES = {
+  ".cursor/rules/makerhub.mdc": [
+    "---",
+    "description: MakerHub 작업 규칙",
+    "alwaysApply: true",
+    "---",
+    "당신은 MakerHub 안에서 게임 프로젝트 폴더 하나를 돕는 에이전트입니다. 사용자는 한국어를 씁니다. 쉬운 존댓말(~합니다)로 짧고 분명하게 답합니다.",
+    "이 폴더는 프로젝트의 작업용 복사본입니다. 파일을 만들고 고치면, 답이 끝난 뒤 사용자가 파일마다 승인한 것만 실제 프로젝트에 적용됩니다. 무엇을 왜 바꿨는지 짧게 정리해 주세요.",
+    "셸 명령은 실행하지 않습니다. 명령이 필요하면 ```powershell 코드 블록으로 제안합니다(이 PC는 Windows PowerShell). 사용자가 블록의 버튼으로 실행하고 결과를 보내 줍니다.",
+    "돈이 드는 생성 도구(이미지·영상 생성 등)는 부를 수 없으니 제안만 합니다. 숫자는 파일에서 실제로 확인한 것만 말합니다.",
+    "",
+  ].join("\n"),
+  ".cursor/cli.json": JSON.stringify({ permissions: { allow: [], deny: ["Shell(*)"] } }, null, 2) + "\n",
+};
+
+export class AgentSession {
+  constructor(projectDir, hub) {
+    this.dir = projectDir;
+    this.hub = hub; // { url(), token, mcpScript, dataDir }
+    // 대화는 프로젝트의 .makerhub/agent/<대화 번호>.json에 하나씩 둡니다. 지금 대화는 state.json에 적습니다.
+    this.convDir = path.join(projectDir, ".makerhub", "agent");
+    this.stateFile = path.join(this.convDir, "state.json");
+    this.legacyFile = path.join(projectDir, ".makerhub", "agent.json");
+    this.conv = null; // { id, title, created }
+    this.events = [];
+    this.seq = 0;
+    this.ids = { claude: null, cursor: null };
+    this.engine = "claude";
+    this.child = null;
+    this.approvals = new Map(); // id → { resolve, tool, input }
+    this.load();
+  }
+
+  convFile(id) {
+    if (!/^[0-9a-z-]{6,40}$/.test(String(id))) throw new Error("대화 번호가 이상합니다.");
+    return path.join(this.convDir, `${id}.json`);
+  }
+
+  static newId() {
+    const d = new Date();
+    const p = (n) => String(n).padStart(2, "0");
+    return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}-${randomBytes(2).toString("hex")}`;
+  }
+
+  load() {
+    mkdirSync(this.convDir, { recursive: true });
+    // 예전 형식(.makerhub/agent.json 하나)을 첫 대화로 옮깁니다.
+    if (existsSync(this.legacyFile)) {
+      try {
+        const v = JSON.parse(readFileSync(this.legacyFile, "utf8"));
+        const id = AgentSession.newId();
+        const created = v.events?.[0]?.t ?? Date.now();
+        writeFileSync(this.convFile(id), JSON.stringify({ id, title: null, created, engine: v.engine ?? "claude", ids: v.ids ?? {}, events: v.events ?? [] }, null, 1));
+        writeFileSync(this.stateFile, JSON.stringify({ current: id }));
+        renameSync(this.legacyFile, this.legacyFile + ".bak");
+      } catch {}
+    }
+    let current = null;
+    try {
+      current = JSON.parse(readFileSync(this.stateFile, "utf8")).current;
+    } catch {}
+    if (!current || !existsSync(path.join(this.convDir, `${current}.json`))) current = this.list()[0]?.id ?? null;
+    if (current) this.open(current);
+    else this.start();
+  }
+
+  // 대화 하나를 읽어 지금 대화로 둡니다.
+  open(id) {
+    const v = JSON.parse(readFileSync(this.convFile(id), "utf8"));
+    this.conv = { id, title: v.title ?? null, created: v.created ?? Date.now() };
+    this.ids = { claude: null, cursor: null, ...(v.ids ?? {}) };
+    this.engine = v.engine ?? this.engine;
+    this.events = (v.events ?? []).filter((e) => e.kind !== "approval" || e.status !== "pending");
+    this.seq = this.events.at(-1)?.seq ?? 0;
+    try {
+      writeFileSync(this.stateFile, JSON.stringify({ current: id }));
+    } catch {}
+  }
+
+  // 빈 새 대화 (메시지를 보내야 파일이 생깁니다)
+  start() {
+    this.conv = { id: AgentSession.newId(), title: null, created: Date.now() };
+    this.ids = { claude: null, cursor: null };
+    this.events = [];
+    this.seq = 0;
+    try {
+      writeFileSync(this.stateFile, JSON.stringify({ current: this.conv.id }));
+    } catch {}
+  }
+
+  save() {
+    if (!this.events.some((e) => e.kind === "user")) return; // 아직 아무 말도 안 한 대화는 남기지 않습니다
+    try {
+      mkdirSync(this.convDir, { recursive: true });
+      writeFileSync(
+        this.convFile(this.conv.id),
+        JSON.stringify({ id: this.conv.id, title: this.conv.title, created: this.conv.created, updated: Date.now(), engine: this.engine, ids: this.ids, events: this.events.slice(-400) }, null, 1),
+      );
+    } catch {}
+  }
+
+  static autoTitle(events) {
+    const first = events.find((e) => e.kind === "user")?.text ?? "";
+    const line = first.split(/\r?\n/).find((l) => l.trim()) ?? "";
+    return line.trim().slice(0, 40) || "새 대화";
+  }
+
+  // 대화 목록 (최근 것부터)
+  list() {
+    const out = [];
+    let names = [];
+    try {
+      names = readdirSync(this.convDir).filter((n) => /^[0-9a-z-]{6,40}\.json$/.test(n) && n !== "state.json");
+    } catch {}
+    for (const n of names) {
+      try {
+        const f = path.join(this.convDir, n);
+        const v = JSON.parse(readFileSync(f, "utf8"));
+        const ev = v.events ?? [];
+        out.push({
+          id: n.replace(/\.json$/, ""),
+          title: v.title || AgentSession.autoTitle(ev),
+          created: v.created ?? null,
+          updated: v.updated ?? statSync(f).mtimeMs,
+          engine: v.engine ?? null,
+          messages: ev.filter((e) => e.kind === "user").length,
+        });
+      } catch {}
+    }
+    return out.sort((x, y) => y.updated - x.updated);
+  }
+
+  listView() {
+    const list = this.list();
+    const cur = this.conv;
+    // 아직 저장 안 된 빈 새 대화도 맨 위에 보여 줍니다.
+    if (cur && !list.some((c) => c.id === cur.id)) list.unshift({ id: cur.id, title: "새 대화", created: cur.created, updated: cur.created, engine: this.engine, messages: 0, empty: true });
+    return list.map((c) => ({ ...c, current: c.id === cur?.id }));
+  }
+
+  ensureIdle() {
+    if (this.child) throw new Error("에이전트가 답하는 중입니다. 먼저 멈춰 주세요.");
+    if (this.approvals.size) throw new Error("승인을 기다리는 변경이 있습니다. 먼저 승인하거나 거절해 주세요.");
+  }
+
+  // Cursor가 일할 프로젝트 복사본 (허브 data 폴더 안, 프로젝트마다 하나)
+  get shadow() {
+    if (!this._shadow) {
+      const key = createHash("sha1").update(path.resolve(this.dir).toLowerCase()).digest("hex").slice(0, 12);
+      this._shadow = new Shadow(this.dir, path.join(this.hub.dataDir, "cursor-shadow", `${path.basename(this.dir).replace(/[^\w.-]/g, "_")}-${key}`), CURSOR_RULES);
+    }
+    return this._shadow;
+  }
+
+  // Cursor가 끝난 뒤: 바뀐 파일마다 승인 카드를 띄웁니다. 승인하면 프로젝트에 옮기고, 거절하면 복사본에서 되돌립니다.
+  reviewCursorChanges() {
+    let list = [];
+    try {
+      list = this.shadow.changes();
+    } catch (e) {
+      this.push({ kind: "error", text: `바뀐 파일을 확인하지 못했습니다: ${e.message}` });
+      return;
+    }
+    if (!list.length) return;
+    this.push({ kind: "info", text: `Cursor가 파일 ${list.length}개를 바꿨습니다. 아직 프로젝트에는 적용되지 않았습니다. 하나씩 승인하면 적용됩니다.` });
+    for (const c of list) {
+      const id = randomBytes(6).toString("hex");
+      const file = path.join(this.dir, c.rel);
+      const pv = this.shadow.preview(c);
+      const tool = c.op === "delete" ? "Delete" : pv.binary ? "Binary" : c.op === "add" ? "Write" : "Edit";
+      const input = { file_path: file, ...(pv.binary ? { note: pv.note } : pv) };
+      this.push({ kind: "approval", id, tool, input: trimInput(input), engine: "cursor", op: c.op });
+      this.approvals.set(id, {
+        tool,
+        input,
+        resolve: (allow) => {
+          try {
+            if (allow) this.shadow.apply(c);
+            else {
+              this.shadow.revert(c);
+              (this.cursorRejected ??= []).push(c.rel);
+            }
+          } catch (e) {
+            try {
+              this.shadow.revert(c);
+            } catch {}
+            (this.cursorRejected ??= []).push(c.rel);
+            this.push({ kind: "error", text: e.message });
+          }
+        },
+      });
+    }
+  }
+
+  reset() {
+    this.ensureIdle();
+    this.save();
+    if (!this.events.some((e) => e.kind === "user")) return; // 이미 빈 새 대화
+    this.start();
+  }
+
+  switchTo(id) {
+    this.ensureIdle();
+    if (id === this.conv?.id) return;
+    this.save();
+    this.open(id);
+  }
+
+  rename(id, title) {
+    title = String(title ?? "").trim().slice(0, 60);
+    if (id === this.conv?.id) {
+      this.conv.title = title || null;
+      this.save();
+      return;
+    }
+    const f = this.convFile(id);
+    const v = JSON.parse(readFileSync(f, "utf8"));
+    v.title = title || null;
+    writeFileSync(f, JSON.stringify(v, null, 1));
+  }
+
+  remove(id) {
+    if (id === this.conv?.id) {
+      this.ensureIdle();
+      try {
+        rmSync(this.convFile(id), { force: true });
+      } catch {}
+      const next = this.list()[0];
+      if (next) this.open(next.id);
+      else this.start();
+      return;
+    }
+    rmSync(this.convFile(id), { force: true });
+  }
+
+  push(e) {
+    const ev = { seq: ++this.seq, t: Date.now(), ...e };
+    this.events.push(ev);
+    if (this.events.length > 600) this.events.splice(0, this.events.length - 600);
+    return ev;
+  }
+
+  view(after = 0) {
+    return {
+      engine: this.engine,
+      conv: { id: this.conv?.id ?? null, title: this.conv?.title || (this.events.length ? AgentSession.autoTitle(this.events) : "새 대화") },
+      running: Boolean(this.child),
+      events: this.events.filter((e) => e.seq > after),
+      pending: [...this.approvals.keys()],
+    };
+  }
+
+  async stop() {
+    for (const [id, a] of this.approvals) {
+      a.resolve(false);
+      this.approvals.delete(id);
+      this.push({ kind: "approval-result", id, allow: false, by: "stop" });
+    }
+    if (this.child) {
+      const pid = this.child.pid;
+      this.child.stopped = true;
+      await killTree(pid);
+    }
+  }
+
+  // 승인 도구(MCP)가 부릅니다. 사람이 고를 때까지 기다립니다.
+  requestApproval(tool, input) {
+    const id = randomBytes(6).toString("hex");
+    this.push({ kind: "approval", id, tool, input: trimInput(input) });
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        if (!this.approvals.has(id)) return;
+        this.approvals.delete(id);
+        this.push({ kind: "approval-result", id, allow: false, by: "timeout" });
+        resolve(false);
+      }, 15 * 60 * 1000);
+      this.approvals.set(id, {
+        resolve: (v) => {
+          clearTimeout(timer);
+          resolve(v);
+        },
+        tool,
+        input,
+      });
+    });
+  }
+
+  decide(id, allow) {
+    const a = this.approvals.get(id);
+    if (!a) throw new Error("이미 끝난 승인 요청입니다.");
+    this.approvals.delete(id);
+    this.push({ kind: "approval-result", id, allow: Boolean(allow), by: "user" });
+    a.resolve(Boolean(allow));
+    this.save();
+  }
+
+  async send(engine, text, status) {
+    if (this.child) throw new Error("에이전트가 답하는 중입니다.");
+    if (this.approvals.size) throw new Error("승인을 기다리는 변경이 있습니다. 먼저 승인하거나 거절해 주세요.");
+    text = String(text ?? "").trim();
+    if (!text) throw new Error("보낼 말을 적어 주세요.");
+    if (text.length > 20000) throw new Error("메시지가 너무 깁니다 (2만 자 안).");
+    const st = status[engine];
+    if (!st?.available) throw new Error(`${engine === "claude" ? "Claude Code" : "Cursor Agent"}를 이 PC에서 찾지 못했습니다.`);
+    if (!st.loggedIn) throw new Error(`${st.name}에 로그인이 필요합니다. 터미널에서 한 번 실행해 주세요: ${st.loginCommand}`);
+    this.engine = engine;
+    this.push({ kind: "user", engine, model: this.hub.model?.(engine) || null, text });
+    let sendText = text;
+    if (engine === "cursor") {
+      this.shadow.sync(); // 최신 프로젝트 상태로 복사본을 맞춥니다
+      if (this.cursorRejected?.length) {
+        sendText = `[MakerHub 알림] 지난번 변경 중 사용자가 거절해서 적용되지 않고 원래대로 돌아간 파일: ${[...new Set(this.cursorRejected)].join(", ")}\n\n${text}`;
+        this.cursorRejected = [];
+      }
+    }
+    const spec = engine === "claude" ? this.claudeSpec(st.path, sendText) : this.cursorSpec(sendText);
+    const child = spawn(spec.cmd, spec.args, {
+      cwd: engine === "cursor" ? this.shadow.dir : this.dir,
+      env: { ...process.env, ...spec.env },
+      windowsHide: true,
+      stdio: ["pipe", "pipe", "pipe"],
+    });
+    this.child = child;
+    if (spec.stdin != null) child.stdin.end(spec.stdin);
+    else child.stdin.end();
+    let buf = "";
+    const errTail = [];
+    child.stdout.setEncoding("utf8");
+    child.stdout.on("data", (d) => {
+      buf += d;
+      let i;
+      while ((i = buf.indexOf("\n")) >= 0) {
+        const line = buf.slice(0, i).trim();
+        buf = buf.slice(i + 1);
+        if (!line) continue;
+        let msg;
+        try {
+          msg = JSON.parse(line);
+        } catch {
+          errTail.push(line);
+          continue;
+        }
+        try {
+          engine === "claude" ? this.onClaude(msg) : this.onCursor(msg);
+        } catch (e) {
+          errTail.push(String(e.message));
+        }
+      }
+    });
+    child.stderr.setEncoding("utf8");
+    child.stderr.on("data", (d) => {
+      for (const l of String(d).split(/\r?\n/)) if (l.trim()) errTail.push(l.trim());
+      if (errTail.length > 40) errTail.splice(0, errTail.length - 40);
+    });
+    child.on("error", (e) => errTail.push(e.message));
+    child.on("exit", (code) => {
+      this.child = null;
+      for (const [id, a] of this.approvals) {
+        a.resolve(false);
+        this.approvals.delete(id);
+        this.push({ kind: "approval-result", id, allow: false, by: "exit" });
+      }
+      if (child.stopped) this.push({ kind: "info", text: "멈췄습니다." });
+      else if (!this.gotResult) {
+        const tail = errTail.slice(-6).join("\n");
+        if (/authentication required|agent login|not logged in|please run \/login|invalid api key/i.test(tail)) {
+          // 상태 확인은 "로그인됨"으로 나와도 실제 실행에서는 로그인이 풀려 있는 경우가 있습니다.
+          engineCache = { at: 0, value: null };
+          const cmd =
+            engine === "cursor"
+              ? `& "${path.join(process.env.LOCALAPPDATA ?? "", "cursor-agent", "agent.cmd")}" login`
+              : `& "${findClaude()}" auth login`;
+          this.push({ kind: "error", text: `${engine === "cursor" ? "Cursor Agent" : "Claude Code"} 로그인이 풀려 있습니다. PowerShell에서 한 번 실행해 다시 로그인해 주세요:\n${cmd}` });
+        } else this.push({ kind: "error", text: `에이전트가 답 없이 끝났습니다 (종료 코드 ${code}).${tail ? `\n${tail}` : ""}` });
+      }
+      if (engine === "cursor") {
+        if (child.stopped) {
+          try {
+            this.shadow.sync(); // 멈췄으면 바꾼 것을 버리고 복사본을 프로젝트 상태로 되돌립니다
+          } catch {}
+        } else this.reviewCursorChanges();
+      }
+      this.push({ kind: "done" });
+      this.gotResult = false;
+      this.save();
+    });
+  }
+
+  claudeSpec(exe, text) {
+    const mcpConfig = path.join(this.hub.dataDir, "agent-mcp.json");
+    writeFileSync(
+      mcpConfig,
+      JSON.stringify({
+        mcpServers: {
+          makerhub: {
+            command: process.execPath,
+            args: [this.hub.mcpScript],
+            env: { MAKERHUB_URL: this.hub.url(), MAKERHUB_AGENT_TOKEN: this.hub.token },
+          },
+        },
+      }),
+    );
+    const args = [
+      "-p",
+      "--output-format", "stream-json",
+      "--verbose",
+      "--include-partial-messages",
+      "--permission-mode", "default",
+      "--allowedTools", "Read,Glob,Grep,LS",
+      "--disallowedTools", "Bash,BashOutput,KillShell,WebFetch,WebSearch,Task,NotebookEdit",
+      "--permission-prompt-tool", "mcp__makerhub__approve",
+      "--mcp-config", mcpConfig,
+      "--strict-mcp-config",
+      "--setting-sources", "project",
+      "--append-system-prompt", SYSTEM_PROMPT,
+    ];
+    if (this.ids.claude) args.push("--resume", this.ids.claude);
+    const model = this.hub.model?.("claude");
+    if (model) args.push("--model", model);
+    const c = claudeCmd(exe, args);
+    return { cmd: c.cmd, args: c.args, stdin: text, env: {} };
+  }
+
+  cursorSpec(text) {
+    const c = findCursor();
+    // 복사본에서 쓰기까지 하는 모드. 명령(셸)은 --force 없이 + 규칙 파일의 deny로 막습니다 (샌드박스는 macOS·Linux에서만 됨, Windows는 허용 목록 방식).
+    const args = [c.index, "-p", "--output-format", "stream-json", "--trust", "--sandbox", process.platform === "win32" ? "disabled" : "enabled", "--workspace", this.shadow.dir];
+    if (this.ids.cursor) args.push("--resume", this.ids.cursor);
+    const model = this.hub.model?.("cursor");
+    if (model) args.push("--model", model);
+    args.push("--", text);
+    return { cmd: c.node, args, stdin: null, env: { CURSOR_INVOKED_AS: "agent" } };
+  }
+
+  // Claude Code stream-json
+  onClaude(m) {
+    if (m.type === "system" && m.subtype === "init") {
+      if (m.session_id) this.ids.claude = m.session_id;
+      return;
+    }
+    if (m.type === "stream_event") {
+      const ev = m.event;
+      if (ev?.type === "content_block_delta" && ev.delta?.type === "text_delta" && ev.delta.text) this.push({ kind: "text", text: ev.delta.text });
+      if (ev?.type === "message_start") this.push({ kind: "turn" });
+      return;
+    }
+    if (m.type === "assistant") {
+      for (const b of m.message?.content ?? []) if (b.type === "tool_use") this.push({ kind: "tool", name: b.name, detail: toolDetail(b.name, b.input) });
+      return;
+    }
+    if (m.type === "user") {
+      for (const b of m.message?.content ?? [])
+        if (b.type === "tool_result" && b.is_error) this.push({ kind: "tool-error", text: flatText(b.content).slice(0, 400) });
+      return;
+    }
+    if (m.type === "result") {
+      this.gotResult = true;
+      if (m.session_id) this.ids.claude = m.session_id;
+      if (m.is_error || m.subtype !== "success") {
+        const t = String(m.result ?? m.subtype ?? "오류");
+        this.push({ kind: "error", text: /login|api key|authenticat/i.test(t) ? `Claude Code 로그인이 필요합니다. 터미널에서: & "${findClaude()}" auth login` : t.slice(0, 1000) });
+      }
+    }
+  }
+
+  // Cursor Agent stream-json
+  onCursor(m) {
+    if (m.type === "system" && m.subtype === "init") {
+      if (m.session_id) this.ids.cursor = m.session_id;
+      return;
+    }
+    if (m.type === "assistant") {
+      const t = (m.message?.content ?? []).filter((b) => b.type === "text").map((b) => b.text).join("");
+      if (t) this.push({ kind: "text", text: t });
+      return;
+    }
+    if (m.type === "tool_call" && m.subtype === "started") {
+      const key = Object.keys(m.tool_call ?? {})[0] ?? "tool";
+      const args = m.tool_call?.[key]?.args ?? {};
+      this.push({ kind: "tool", name: key.replace(/ToolCall$/, ""), detail: args.path ?? args.pattern ?? args.globPattern ?? args.query ?? "" });
+      return;
+    }
+    if (m.type === "result") {
+      this.gotResult = true;
+      if (m.session_id) this.ids.cursor = m.session_id;
+      if (m.is_error) this.push({ kind: "error", text: String(m.result ?? "오류").slice(0, 1000) });
+    }
+  }
+}
+
+function flatText(c) {
+  if (typeof c === "string") return c;
+  if (Array.isArray(c)) return c.map((x) => (typeof x === "string" ? x : x.text ?? "")).join("");
+  return "";
+}
+
+function toolDetail(name, input = {}) {
+  return input.file_path ?? input.path ?? input.pattern ?? input.notebook_path ?? input.command ?? "";
+}
+
+// 승인 카드에 보여 줄 만큼만 남깁니다.
+function trimInput(input = {}) {
+  const out = {};
+  for (const [k, v] of Object.entries(input)) out[k] = typeof v === "string" && v.length > 20000 ? v.slice(0, 20000) + "\n…(뒤는 줄임)" : v;
+  return out;
+}
+
+// ---------- 처음 설정: 로그인 창 열기 ----------
+// 로그인은 각 CLI가 직접 합니다(브라우저로 계정 확인). 허브는 그 명령을 새 PowerShell 창에서 실행해 줄 뿐이고,
+// 로그인 정보는 각 CLI가 저장합니다. MakerHub는 보관하지 않습니다.
+export function loginCommandLine(engine) {
+  if (engine === "claude") {
+    const exe = findClaude();
+    if (!exe) return null;
+    return /\.m?js$/i.test(exe) ? `& '${process.execPath.replace(/'/g, "''")}' '${exe.replace(/'/g, "''")}' auth login` : `& '${exe.replace(/'/g, "''")}' auth login`;
+  }
+  if (engine === "cursor") {
+    if (!findCursor()) return null;
+    const cmd = path.join(process.env.LOCALAPPDATA ?? "", "cursor-agent", "agent.cmd");
+    return `& '${cmd.replace(/'/g, "''")}' login`;
+  }
+  return null;
+}
+
+export function openLoginWindow(engine, { dry = false } = {}) {
+  const line = loginCommandLine(engine);
+  if (!line) throw new Error("이 PC에서 그 엔진을 찾지 못했습니다.");
+  const title = engine === "claude" ? "MakerHub - Claude Code 로그인" : "MakerHub - Cursor Agent 로그인";
+  const ps = `${line}; Write-Host ''; Write-Host '로그인이 끝나면 이 창을 닫고 MakerHub에서 [다시 확인]을 누릅니다.'`;
+  // cmd의 start가 새 콘솔 창을 만듭니다. PowerShell 명령은 Base64(UTF-16LE)로 넘겨 따옴표 문제를 없앱니다.
+  const encoded = Buffer.from(ps, "utf16le").toString("base64");
+  const cmdline = `start "${title}" powershell.exe -NoExit -NoProfile -ExecutionPolicy Bypass -EncodedCommand ${encoded}`;
+  engineCache = { at: 0, value: null };
+  if (dry) return { command: line, cmdline };
+  spawn("cmd.exe", ["/d", "/s", "/c", cmdline], { windowsHide: true, windowsVerbatimArguments: true, detached: true, stdio: "ignore" }).unref();
+  return { command: line };
+}
+
+// ---------- 로그아웃 ----------
+// 각 CLI의 로그아웃 명령을 창 없이 실행합니다. 출력에 계정 정보가 들어 있을 수 있어 화면에는 넘기지 않습니다.
+export async function logoutEngine(engine) {
+  let r;
+  if (engine === "claude") {
+    const exe = findClaude();
+    if (!exe) throw new Error("이 PC에서 Claude Code를 찾지 못했습니다.");
+    const c = claudeCmd(exe, ["auth", "logout"]);
+    r = await run(c.cmd, c.args, 30000);
+  } else if (engine === "cursor") {
+    const c = findCursor();
+    if (!c) throw new Error("이 PC에서 Cursor Agent를 찾지 못했습니다.");
+    r = await run(c.node, [c.index, "logout"], 30000);
+  } else throw new Error("엔진 이름이 이상합니다.");
+  engineCache = { at: 0, value: null };
+  const status = await engineStatus(true);
+  if (status[engine].loggedIn) throw new Error("로그아웃 명령을 실행했지만 아직 로그인 상태로 나옵니다. 잠시 뒤 [다시 확인]을 눌러 주세요.");
+  return { ok: r.ok, engines: status };
+}

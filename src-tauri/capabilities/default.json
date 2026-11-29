@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "MakerHub는 Tauri 명령을 쓰지 않습니다 (화면은 로컬 허브 서버).",
+  "windows": ["main"],
+  "permissions": []
+}

@@ -1,0 +1,33 @@
+{
+  "id": "fps",
+  "name": "FPS",
+  "order": 2,
+  "categories": [
+    "weapons"
+  ],
+  "docs": [
+    {
+      "path": "bible/무기 표.md",
+      "template": "genre-fps-weapons.md"
+    },
+    {
+      "path": "bible/맵 구성.md",
+      "template": "genre-fps-maps.md"
+    }
+  ],
+  "checklist": [
+    {
+      "section": "1. 기획",
+      "items": [
+        {
+          "text": "무기 표(피해, 연사, 탄약)를 적었다",
+          "by": "사람"
+        },
+        {
+          "text": "맵 하나의 동선 그림이 있다",
+          "by": "사람"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,38 @@
+{
+  "id": "2d-pixel-side",
+  "name": "2D 픽셀 사이드뷰",
+  "order": 1,
+  "categories": [
+    "characters",
+    "enemies",
+    "environment",
+    "ui",
+    "fx",
+    "audio"
+  ],
+  "assetSpecs": {
+    "sprite": {
+      "view": "side, facing right",
+      "frames": 8,
+      "background": "transparent or single color"
+    }
+  },
+  "preferTools": [
+    "spritegen"
+  ],
+  "checklist": [
+    {
+      "section": "3. 프로덕션",
+      "items": [
+        {
+          "text": "캐릭터 스프라이트의 칸 크기와 바닥선이 서로 맞는다",
+          "by": "자동"
+        },
+        {
+          "text": "팔레트가 아트 방향 문서와 맞는다",
+          "by": "AI + 사람"
+        }
+      ]
+    }
+  ]
+}

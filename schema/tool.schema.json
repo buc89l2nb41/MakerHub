@@ -1,0 +1,128 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "MakerHub tool manifest",
+  "description": "MCP 플러그인(mcp.command)이 기본이고, 웹 도구(run + ports + health)는 옮기는 중인 기존 도구용입니다.",
+  "type": "object",
+  "required": ["manifestVersion", "id", "name"],
+  "anyOf": [
+    { "required": ["mcp"], "properties": { "mcp": { "required": ["command"] } } },
+    { "required": ["run", "ports", "health"] },
+    { "required": ["app"], "properties": { "app": { "required": ["path"] } } }
+  ],
+  "properties": {
+    "$schema": { "type": "string" },
+    "manifestVersion": { "const": 1 },
+    "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,39}$" },
+    "name": { "type": "string", "minLength": 1 },
+    "summary": { "type": "string" },
+    "requires": {
+      "type": "object",
+      "properties": {
+        "node": { "type": "string" },
+        "python": { "type": "string" },
+        "git": { "type": "string" }
+      },
+      "additionalProperties": { "type": "string" }
+    },
+    "install": {
+      "type": "object",
+      "properties": {
+        "check": { "type": "array", "items": { "type": "string" } },
+        "command": { "type": ["string", "null"] }
+      }
+    },
+    "mcp": {
+      "type": ["object", "null"],
+      "properties": {
+        "command": { "type": "string", "description": "stdio MCP 서버 실행 명령 (도구 폴더에서 실행)" },
+        "cwd": { "type": "string" },
+        "env": { "type": "object", "additionalProperties": { "type": "string" } }
+      }
+    },
+    "app": {
+      "type": "object",
+      "description": "켜고 끄기만 하는 PC 프로그램",
+      "properties": {
+        "path": { "type": "string", "description": "실행 파일 경로" },
+        "args": { "type": "array", "items": { "type": "string" } },
+        "cwd": { "type": "string" }
+      }
+    },
+    "external": { "type": "boolean", "description": "허브가 [외부 프로그램 붙이기]로 대신 적어 둔 tool.json" },
+    "run": {
+      "type": "object",
+      "required": ["command"],
+      "properties": {
+        "command": { "type": "string" },
+        "cwd": { "type": "string" },
+        "env": { "type": "object", "additionalProperties": { "type": "string" } }
+      }
+    },
+    "ports": { "type": "array", "minItems": 1, "items": { "type": "integer", "minimum": 1, "maximum": 65535 } },
+    "ui": {
+      "oneOf": [
+        { "type": "string", "pattern": "^http://(localhost|127\\.0\\.0\\.1|\\[::1\\]):\\d+/" },
+        { "type": "object", "required": ["dir"], "properties": { "dir": { "type": "string" } } },
+        { "type": "null" }
+      ]
+    },
+    "health": { "type": "array", "minItems": 1, "items": { "type": "string", "pattern": "^http://(localhost|127\\.0\\.0\\.1|\\[::1\\]):\\d+/" } },
+    "startTimeoutSec": { "type": "number", "minimum": 1 },
+    "env": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["name"],
+        "properties": {
+          "name": { "type": "string", "pattern": "^[A-Z_][A-Z0-9_]*$" },
+          "label": { "type": "string" },
+          "required": { "type": "boolean" },
+          "secret": { "type": "boolean" },
+          "note": { "type": "string" }
+        }
+      }
+    },
+    "paid": {
+      "description": "웹 도구용: 돈이 나가는 HTTP 호출 목록. MCP 플러그인은 actions.<이름>.paid를 씁니다.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["path"],
+        "properties": {
+          "method": { "type": "string" },
+          "path": { "type": "string" },
+          "note": { "type": "string" }
+        }
+      }
+    },
+    "actions": {
+      "description": "MCP 도구 이름 → 도구 밖 정보",
+      "type": "object",
+      "propertyNames": { "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$" },
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "paid": { "type": "boolean" },
+          "produces": { "type": "array", "items": { "type": "string" } },
+          "costHint": {
+            "type": ["object", "null"],
+            "properties": { "note": { "type": "string" }, "source": { "type": "string" } }
+          },
+          "test": { "type": "object", "properties": { "arguments": { "type": "object" }, "requiresFiles": { "type": "array", "items": { "type": "string" } } } },
+          "cancelTest": { "type": "object", "properties": { "arguments": { "type": "object" } } },
+          "paidTest": { "type": "object", "properties": { "arguments": { "type": "object" } } }
+        }
+      }
+    },
+    "files": {
+      "type": "object",
+      "properties": {
+        "inputs": { "type": "array", "items": { "type": "string" } },
+        "outputs": { "type": "array", "items": { "type": "string" } },
+        "outputDir": { "type": "string" },
+        "import": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "docs": { "type": "array", "items": { "type": "string" } }
+  }
+}

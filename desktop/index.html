@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <title>MakerHub</title>
+  <style>
+    :root { --bg: #f6f5f1; --ink: #1d1d1b; --muted: #6b6a65; --bad: #c0392b; color-scheme: light; }
+    @media (prefers-color-scheme: dark) { :root { --bg: #161615; --ink: #ecebe6; --muted: #9d9b94; --bad: #ef6b5b; color-scheme: dark; } }
+    html, body { height: 100%; margin: 0; }
+    body { background: var(--bg); color: var(--ink); font: 14px/1.6 "Segoe UI", "Malgun Gothic", sans-serif; display: flex; align-items: center; justify-content: center; }
+    .box { text-align: center; max-width: 520px; padding: 24px; }
+    h1 { font-size: 20px; margin: 0 0 8px; letter-spacing: .02em; }
+    p { margin: 0; color: var(--muted); }
+    .bad { color: var(--bad); margin-top: 12px; white-space: pre-wrap; }
+    .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--muted); margin-right: 6px; animation: p 1s infinite alternate; }
+    @keyframes p { to { opacity: .3; } }
+  </style>
+</head>
+<body>
+  <div class="box">
+    <h1>MakerHub</h1>
+    <p id="msg"><span class="dot"></span>허브를 켜는 중입니다…</p>
+    <p id="err" class="bad" hidden></p>
+  </div>
+  <script>
+    window.showError = (text) => {
+      document.getElementById("msg").textContent = "허브를 켜지 못했습니다.";
+      const e = document.getElementById("err");
+      e.textContent = text;
+      e.hidden = false;
+    };
+  </script>
+</body>
+</html>

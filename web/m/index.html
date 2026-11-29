@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#181818">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <title>MakerHub</title>
+  <link rel="stylesheet" href="m.css?v=2">
+</head>
+<body>
+  <header class="m-top">
+    <button id="m-back" class="m-icon" hidden aria-label="뒤로">‹</button>
+    <span id="m-title" class="m-title">MakerHub</span>
+    <span class="grow"></span>
+    <span id="m-net" class="m-net" title="연결 상태"></span>
+  </header>
+  <main id="m-main" class="m-main"><p class="msg" id="m-boot">불러오는 중…</p></main>
+  <script>
+    // m.js가 실패해도 화면에 이유가 보이고, PC에도 기록되게 합니다.
+    (function () {
+      function show(msg) {
+        var el = document.getElementById("m-boot") || document.getElementById("m-main");
+        if (el) el.textContent = "화면을 그리지 못했습니다: " + msg;
+        try {
+          var x = new XMLHttpRequest();
+          x.open("POST", "/api/remote/client-log");
+          x.setRequestHeader("content-type", "application/json");
+          x.send(JSON.stringify({ msg: String(msg).slice(0, 500), ua: navigator.userAgent, href: location.pathname + location.search.replace(/pair=[^&]+/, "pair=***") + (location.hash ? "#…" : "") }));
+        } catch (e) {}
+      }
+      window.__mhReport = show;
+      window.addEventListener("error", function (e) { show((e.message || "오류") + " @" + (e.lineno || "?")); });
+      window.addEventListener("unhandledrejection", function (e) { show(e.reason && e.reason.message ? e.reason.message : String(e.reason)); });
+      if (!Element.prototype.replaceChildren) {
+        Element.prototype.replaceChildren = function () {
+          while (this.firstChild) this.removeChild(this.firstChild);
+          for (var i = 0; i < arguments.length; i++) this.append(arguments[i]);
+        };
+      }
+    })();
+  </script>
+  <nav id="m-tabs" class="m-tabs" hidden>
+    <button data-tab="agent">에이전트</button>
+    <button data-tab="files">파일</button>
+    <button data-tab="tools">도구</button>
+  </nav>
+  <script src="m.js?v=10"></script>
+</body>
+</html>
