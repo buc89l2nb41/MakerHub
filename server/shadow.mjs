@@ -2,6 +2,7 @@
 // 끝나면 바뀐 파일을 하나씩 승인받아 승인한 것만 진짜 프로젝트에 옮깁니다. 거절한 것은 복사본에서 되돌립니다.
 import { existsSync, mkdirSync, readdirSync, statSync, copyFileSync, readFileSync, writeFileSync, rmSync } from "node:fs";
 import path from "node:path";
+import { execFileSync } from "node:child_process";
 
 const SKIP_DIRS = new Set([".git", "node_modules", ".makerhub", ".venv", "__pycache__", ".godot", ".import"]);
 const MAX_FILE = 30 * 1024 * 1024; // 이보다 큰 파일은 복사하지 않습니다 (Cursor가 고칠 일이 없는 큰 그림·영상)
@@ -41,6 +42,15 @@ export class Shadow {
   // 프로젝트 → 복사본. 바뀐 파일만 복사하고, 프로젝트에 없는 파일은 지웁니다.
   sync() {
     mkdirSync(this.dir, { recursive: true });
+    // Cursor는 git 저장소의 맨 위 폴더에서 .cursor/(mcp.json·cli.json·rules)를 찾습니다.
+    // 복사본이 다른 저장소(예: MakerHub 폴더) 안에 있으면 그 저장소의 .cursor를 보게 되므로, 복사본을 따로 된 저장소로 만듭니다.
+    if (!existsSync(path.join(this.dir, ".git"))) {
+      try {
+        execFileSync("git", ["init", "-q"], { cwd: this.dir, windowsHide: true, timeout: 15000, stdio: "ignore" });
+      } catch {
+        mkdirSync(path.join(this.dir, ".git"), { recursive: true }); // git이 없으면 빈 표시 폴더만
+      }
+    }
     const seen = new Set();
     const next = new Map();
     walk(this.project, (r, abs) => {
