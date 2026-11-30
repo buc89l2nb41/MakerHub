@@ -13,12 +13,12 @@ import os from "node:os";
 import { newSecret } from "./approval.mjs";
 import { JobRunner } from "./jobs.mjs";
 import { pickFolder } from "./pickfolder.mjs";
-import { AgentSession, engineStatus, openLoginWindow, logoutEngine, CLAUDE_MODELS, cursorModels, validModel } from "./agent.mjs";
+import { AgentSession, engineStatus, openLoginWindow, logoutEngine, CLAUDE_MODELS, cursorModels, validModel, setCursorKeySource, resetEngineCache } from "./agent.mjs";
 import { TerminalSession } from "./terminal.mjs";
 import { PtySession, ptyAvailable, ptyLoadError } from "./pty.mjs";
 import { tailscaleStatus, tailscaleLogin, openPage, loadCatalog } from "./setup.mjs";
 import { RemoteAccess } from "./remote.mjs";
-import { randomBytes } from "node:crypto";
+import { randomBytes, createHash } from "node:crypto";
 import { createPresets, createProject, gitInit, openProject, listAssets, listToolOutputs, importOutput, listDir, fileInfo, gitStatus, saveTextFile } from "./projects.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -69,6 +69,7 @@ function agentSession(dir) {
         mcpScript: path.join(ROOT, "server", "agent-mcp.mjs"),
         dataDir: DATA,
         model: (engine) => settings.agent?.models?.[engine] || null,
+        pluginOutputDirs: () => [...tools.values()].filter((t) => t.m.kind === "mcp" && t.m.files.outputDir).map((t) => t.m.files.outputDir),
       }),
     );
   return agentSessions.get(key);
@@ -91,6 +92,7 @@ const readJson = (f, fallback) => {
 const writeJson = (f, v) => writeFileSync(f, JSON.stringify(v, null, 2) + "\n");
 
 let settings = readJson(SETTINGS_FILE, { tools: {} });
+setCursorKeySource(() => settings.agent?.cursorApiKey || null);
 const pids = readJson(PIDS_FILE, {});
 
 // 프로젝트: 만들 위치, 최근 목록, 지금 연 프로젝트 (로컬 전용)
@@ -292,6 +294,87 @@ function runPluginCheck(t, withPaid) {
   });
 }
 
+// ---------- 에이전트가 쓰는 플러그인 도구 ----------
+const argsHash = (args) => createHash("sha256").update(JSON.stringify(args ?? {})).digest("hex");
+
+function agentPluginList() {
+  return [...tools.values()]
+    .filter((t) => t.m.kind === "mcp")
+    .map(({ m, p }) => ({
+      id: m.id,
+      name: m.name,
+      summary: m.summary,
+      state: p.state === "running" ? "켜짐" : "꺼짐 (plugin_call을 부르면 허브가 켭니다)",
+      tools:
+        p.state === "running"
+          ? p.tools.map((x) => ({ name: x.name, title: x.title ?? x.name, description: x.description ?? "", inputSchema: x.inputSchema ?? null, paid: Boolean(m.actions[x.name]?.paid), costHint: m.actions[x.name]?.costHint ?? null }))
+          : Object.entries(m.actions).map(([name, a]) => ({ name, paid: a.paid, costHint: a.costHint ?? null, note: "입력 모양은 켜진 뒤 다시 보면 나옵니다." })),
+    }));
+}
+
+function pluginCallInfo(input) {
+  const t = tools.get(String(input.plugin ?? ""));
+  if (!t || t.m.kind !== "mcp") return null;
+  const name = String(input.tool ?? "");
+  const def = t.p.tools.find((x) => x.name === name);
+  const a = t.m.actions[name] ?? {};
+  return {
+    key: `${t.m.id}/${name}`,
+    plugin: t.m.id,
+    pluginName: t.m.name,
+    tool: name,
+    toolTitle: def?.title ?? name,
+    paid: Boolean(a.paid),
+    costHint: a.costHint ?? null,
+    external: Boolean(t.m.external),
+    argsHash: argsHash(input.arguments ?? {}),
+  };
+}
+
+async function waitRunning(t, ms) {
+  if (t.p.state === "running") return;
+  if (!["starting", "installing"].includes(t.p.state)) t.p.start();
+  const end = Date.now() + ms;
+  while (Date.now() < end) {
+    if (t.p.state === "running") return;
+    if (["error", "conflict"].includes(t.p.state)) throw new Error(`플러그인을 켜지 못했습니다: ${t.p.message}`);
+    await new Promise((r) => setTimeout(r, 400));
+  }
+  throw new Error("플러그인이 제시간에 켜지지 않았습니다.");
+}
+
+async function agentPluginCall(s, b) {
+  const t = tools.get(String(b.plugin ?? ""));
+  if (!t || t.m.kind !== "mcp") throw new Error(`그런 플러그인이 없습니다: ${b.plugin}. plugin_list로 id를 확인해 주세요.`);
+  const tool = String(b.tool ?? "");
+  const args = b.arguments ?? {};
+  const paid = Boolean(t.m.actions[tool]?.paid);
+  // 유료 도구는 사람이 승인 카드에서 바로 이 입력을 허락했을 때만 (한 번)
+  if (paid && !s.consumePaidApproval(`${t.m.id}/${tool}`, argsHash(args))) throw new Error("유료 도구는 승인 카드에서 사람이 이 입력 그대로 허락해야 실행됩니다.");
+  await waitRunning(t, (t.m.startTimeoutSec + 60) * 1000);
+  const started = jobRunner.run(t, { tool, args, paidApproved: paid, confirmed: true });
+  s.push({ kind: "info", text: `${t.m.name} · ${tool} 실행을 시작했습니다.` });
+  const job = jobRunner.get(started.id);
+  const end = Date.now() + 20 * 60 * 1000;
+  while (job.state === "running" && Date.now() < end) await new Promise((r) => setTimeout(r, 300));
+  if (job.state === "running") {
+    jobRunner.cancel(job.id);
+    await new Promise((r) => setTimeout(r, 2000));
+  }
+  const view = jobRunner.view(job, t.m);
+  const dir = jobRunner.jobDir(job, t.m);
+  const files = view.files.map((f) => ({ path: path.join(dir, f.name), type: f.type, size: f.size }));
+  s.push({ kind: "plugin-result", plugin: t.m.id, pluginName: t.m.name, tool, job: job.id, state: view.state, message: view.message, files: view.files });
+  // 에이전트가 볼 수 있게 작은 그림은 결과에 직접 넣습니다 (3장, 장당 1.5MB까지)
+  const images = [];
+  for (const f of files) {
+    if (images.length >= 3 || !/^image\/(png|jpeg|webp|gif)$/.test(f.type) || f.size > 1.5 * 1024 * 1024) continue;
+    images.push({ mimeType: f.type, data: readFileSync(f.path).toString("base64") });
+  }
+  const result = view.result ? { ...view.result, arguments: undefined } : null;
+  return { summary: { plugin: t.m.id, tool, job: job.id, state: view.state, message: view.message, files, result }, images };
+}
+
 // "a b" c → ["a b", "c"]
 function splitArgs(s) {
   const out = [];
@@ -453,6 +536,19 @@ async function handler(req, res, remote = null) {
       const { engine, dry } = await body(req);
       if (engine !== "claude" && engine !== "cursor") return send(res, 400, { error: "엔진 이름이 이상합니다." });
       return send(res, 200, { ok: true, ...openLoginWindow(engine, { dry: dry === true }) });
+    }
+    // Cursor API 키: 이 PC의 data/settings.local.json에만 저장하고, 화면에는 넣었는지만 알려 줍니다.
+    if (req.method === "POST" && url.pathname === "/api/setup/cursor-key") {
+      const { key } = await body(req);
+      if (key === null || key === "") delete (settings.agent ??= {}).cursorApiKey;
+      else {
+        const k = String(key).trim();
+        if (!/^[\x21-\x7e]{8,400}$/.test(k)) return send(res, 400, { error: "키 모양이 이상합니다. 복사한 키를 그대로 붙여 넣어 주세요." });
+        (settings.agent ??= {}).cursorApiKey = k;
+      }
+      writeJson(SETTINGS_FILE, settings);
+      resetEngineCache();
+      return send(res, 200, { ok: true, engines: await engineStatus(true) });
     }
     if (req.method === "POST" && url.pathname === "/api/setup/reset") {
       // 처음 설정을 다시 띄웁니다. 로그인·연결한 도구는 그대로 둡니다.
@@ -629,7 +725,24 @@ async function handler(req, res, remote = null) {
         const s = [...agentSessions.values()].find((x) => x.child);
         if (!s) return send(res, 409, { error: "답하는 중인 에이전트가 없습니다." });
         const { tool, input } = await body(req, 3 * 1024 * 1024);
+        // 플러그인 도구 실행은 무엇을 부르는지(무료/유료, 예상 비용)를 카드에 같이 보여 줍니다.
+        if (tool === "mcp__makerhub__plugin_call") {
+          const info = pluginCallInfo(input ?? {});
+          if (!info) return send(res, 200, { allow: false });
+          return send(res, 200, { allow: await s.approvePluginCall(input ?? {}, info) });
+        }
         return send(res, 200, { allow: await s.requestApproval(String(tool ?? "?"), input ?? {}) });
+      }
+      // 에이전트(agent-mcp.mjs)가 부르는 플러그인 도구 목록과 실행
+      if (url.pathname === "/api/agent/plugins" || url.pathname === "/api/agent/plugin-call") {
+        if (req.headers["x-makerhub-agent-token"] !== AGENT_TOKEN) return send(res, 403, { error: "토큰이 맞지 않습니다." });
+        if (req.method === "GET" && url.pathname === "/api/agent/plugins") return send(res, 200, { plugins: agentPluginList() });
+        if (req.method === "POST" && url.pathname === "/api/agent/plugin-call") {
+          const s = [...agentSessions.values()].find((x) => x.child);
+          if (!s) return send(res, 409, { error: "답하는 중인 에이전트가 없습니다." });
+          const b = await body(req, 3 * 1024 * 1024);
+          return send(res, 200, await agentPluginCall(s, b));
+        }
       }
       // 모델 고르기 (프로젝트와 상관없이 엔진마다 하나)
       if (req.method === "GET" && url.pathname === "/api/agent/models") {
@@ -682,8 +795,8 @@ async function handler(req, res, remote = null) {
         return send(res, 200, { ok: true, sessions: s.listView() });
       }
       if (req.method === "POST" && url.pathname === "/api/agent/decide") {
-        const { id, allow } = await body(req);
-        s.decide(String(id), allow === true);
+        const { id, allow, remember } = await body(req);
+        s.decide(String(id), allow === true, remember === true);
         return send(res, 200, { ok: true });
       }
       return send(res, 404, { error: "없는 주소입니다." });

@@ -13,6 +13,40 @@ async function maybeSetup() {
   } catch {}
 }
 
+// Cursor API 키로 로그인 (브라우저 로그인 대신). 키는 이 PC의 허브 설정에만 저장하고 화면에는 다시 보이지 않습니다.
+function cursorKeyBox(e, say, onSaved) {
+  const input = h("input", { type: "password", autocomplete: "off", spellcheck: "false", placeholder: e.apiKey ? "새 키로 바꾸려면 붙여 넣기" : "Cursor API 키 붙여 넣기" });
+  const save = h("button", { class: "primary" }, "저장");
+  const clear = e.apiKey ? h("button", {}, "키 지우기") : null;
+  const done = async (key, text) => {
+    save.disabled = true;
+    if (clear) clear.disabled = true;
+    try {
+      const r = await post("/api/setup/cursor-key", { key });
+      input.value = "";
+      say(text);
+      onSaved?.(r.engines);
+    } catch (err) {
+      say(err.message, true);
+    } finally {
+      save.disabled = false;
+      if (clear) clear.disabled = false;
+    }
+  };
+  save.onclick = () => {
+    if (!input.value.trim()) return say("키를 붙여 넣어 주세요.", true);
+    done(input.value.trim(), "Cursor API 키를 저장했습니다. 다음 메시지부터 이 키로 실행합니다.");
+  };
+  if (clear) clear.onclick = () => confirm("저장한 Cursor API 키를 지울까요?") && done(null, "Cursor API 키를 지웠습니다.");
+  return h(
+    "details",
+    { class: "wz-key" },
+    h("summary", {}, e.apiKey ? "API 키로 로그인함 · 바꾸기" : "API 키로 로그인"),
+    h("p", { class: "msg" }, "Cursor 대시보드(Integrations)에서 만든 API 키를 넣으면 브라우저 로그인 없이 씁니다. 키는 이 PC의 data/settings.local.json에만 저장되고, 실행할 때 CURSOR_API_KEY로만 넘깁니다."),
+    h("div", { class: "wz-key-row" }, input, save, clear),
+  );
+}
+
 function setupDialog(engines) {
   if ($("dialog.setup")) return;
   const dlg = h("dialog", { class: "dlg setup" });
@@ -55,6 +89,7 @@ function setupDialog(engines) {
               { class: "setup-main" },
               h("div", { class: "setup-name" }, e.name, badge),
               h("p", { class: "msg" }, NOTE[id] ?? ""),
+              id === "cursor" ? cursorKeyBox(e, (t, bad) => ((note.className = bad ? "msg bad" : "msg"), (note.textContent = t)), render) : null,
               h(
                 "label",
                 { class: "wz-model" },
@@ -85,7 +120,13 @@ function setupDialog(engines) {
         return h(
           "div",
           { class: "setup-row" },
-          h("div", { class: "setup-main" }, h("div", { class: "setup-name" }, e.name, badge), h("p", { class: "msg" }, state === "none" ? "설치되어 있지 않아 쓸 수 없습니다." : NOTE[id] ?? "")),
+          h(
+            "div",
+            { class: "setup-main" },
+            h("div", { class: "setup-name" }, e.name, badge),
+            h("p", { class: "msg" }, state === "none" ? "설치되어 있지 않아 쓸 수 없습니다." : NOTE[id] ?? ""),
+            id === "cursor" && state === "need" ? cursorKeyBox(e, (t, bad) => ((note.className = bad ? "msg bad" : "msg"), (note.textContent = t)), render) : null,
+          ),
           btn,
         );
       }),
@@ -215,6 +256,12 @@ function wizard(engines) {
           h("div", { class: "setup-name" }, e?.name ?? id, h("span", { class: `setup-badge ${state}` }, badgeText)),
           h("p", { class: "msg" }, state === "none" ? "이 PC에 설치되어 있지 않습니다. 건너뛰어도 됩니다." : ENGINE_WHAT[id]),
           model ? h("label", { class: "wz-model" }, h("span", {}, "모델"), model) : null,
+          id === "cursor" && state !== "none"
+            ? cursorKeyBox(e, (t, bad) => say(t, bad), (eng) => {
+                W.engines = eng;
+                draw();
+              })
+            : null,
         ),
         login,
       );

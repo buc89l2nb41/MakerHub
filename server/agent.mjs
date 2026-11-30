@@ -53,9 +53,25 @@ function claudeCmd(exe, args) {
   return /\.m?js$/i.test(exe) ? { cmd: process.execPath, args: [exe, ...args] } : { cmd: exe, args };
 }
 
-function run(cmd, args, timeout = 15000) {
+// Cursor API 키 (허브 설정 data/settings.local.json의 agent.cursorApiKey). 있으면 실행할 때 CURSOR_API_KEY로만 넘깁니다.
+let cursorKeySource = () => null;
+export function setCursorKeySource(fn) {
+  cursorKeySource = fn;
+  engineCache = { at: 0, value: null };
+  cursorModelCache = null;
+}
+export function resetEngineCache() {
+  engineCache = { at: 0, value: null };
+  cursorModelCache = null;
+}
+function cursorEnv() {
+  const key = cursorKeySource?.();
+  return key ? { CURSOR_INVOKED_AS: "agent", CURSOR_API_KEY: key } : { CURSOR_INVOKED_AS: "agent" };
+}
+
+function run(cmd, args, timeout = 15000, extraEnv = {}) {
   return new Promise((resolve) =>
-    execFile(cmd, args, { windowsHide: true, timeout, encoding: "utf8", env: { ...process.env, CURSOR_INVOKED_AS: "agent" } }, (err, out, errOut) =>
+    execFile(cmd, args, { windowsHide: true, timeout, encoding: "utf8", env: { ...process.env, CURSOR_INVOKED_AS: "agent", ...extraEnv } }, (err, out, errOut) =>
       resolve({ ok: !err, out: String(out ?? "") + String(errOut ?? "") }),
     ),
   );
@@ -80,8 +96,10 @@ export async function engineStatus(force = false) {
     value.claude.loginCommand = loginCommandLine("claude");
   }
   if (cursor) {
-    const r = await run(cursor.node, [cursor.index, "status"]);
-    value.cursor.loggedIn = /logged in/i.test(r.out) && !/not logged in/i.test(r.out);
+    const r = await run(cursor.node, [cursor.index, "status"], 15000, cursorEnv());
+    // API 키를 넣었으면 로그인한 것으로 봅니다 (키가 맞는지는 실제로 보낼 때 알 수 있음).
+    value.cursor.apiKey = Boolean(cursorKeySource?.());
+    value.cursor.loggedIn = value.cursor.apiKey || (/logged in/i.test(r.out) && !/not logged in/i.test(r.out));
     value.cursor.loginCommand = loginCommandLine("cursor");
   }
   engineCache = { at: Date.now(), value };
@@ -93,7 +111,7 @@ const SYSTEM_PROMPT = [
   "프로젝트 폴더 구조: makerhub.json(설정), bible/(기획 문서: 한 줄 소개, 아트 방향, 캐릭터 등), assets/<분류>/<에셋>/v<번호>/ + asset.json(에셋과 출처), checklist.md(체크리스트), inbox/, exports/.",
   "파일을 읽는 것은 바로 됩니다. 파일을 고치거나 새로 쓰려면 Edit/Write를 쓰고, 사람이 화면에서 승인해야 적용됩니다. 거절되면 이유를 묻거나 다른 방법을 제안합니다.",
   "명령 실행과 인터넷 접근은 할 수 없습니다. 명령이 필요하면 직접 실행하지 말고 ```powershell 코드 블록으로 제안합니다(이 PC는 Windows PowerShell입니다). 사용자는 블록의 [터미널에서 실행] 버튼으로 실행하고, 결과를 [에이전트에게] 버튼으로 다시 보내 줍니다. 한 블록에는 함께 실행할 명령만 넣습니다.",
-  "돈이 드는 생성 도구(이미지·영상 생성 등)는 아직 부를 수 없으니, 필요하면 어떤 도구로 무엇을 만들지 제안만 합니다.",
+  "제작 도구(플러그인)는 mcp__makerhub__plugin_list로 보고 mcp__makerhub__plugin_call로 씁니다. 부를 때마다 사람이 승인 카드로 허락합니다. 유료 도구는 부르기 전에 예상 비용과 입력을 말로 먼저 알리고, 승인한 입력 그대로만 실행됩니다. 결과 파일 경로는 Read로 열 수 있고, 작은 그림은 결과에 같이 옵니다.",
   "숫자는 파일에서 실제로 확인한 것만 말하고, 모르면 모른다고 합니다. 과장하지 않습니다.",
 ].join("\n");
 
@@ -116,7 +134,7 @@ export async function cursorModels(force = false) {
   if (!force && cursorModelCache && Date.now() - cursorModelCache.at < 10 * 60 * 1000) return cursorModelCache.value;
   const c = findCursor();
   if (!c) return { list: [], error: "Cursor Agent를 이 PC에서 찾지 못했습니다." };
-  const r = await run(c.node, [c.index, "--list-models"], 40000);
+  const r = await run(c.node, [c.index, "--list-models"], 40000, cursorEnv());
   const list = [];
   for (const line of r.out.split(/\r?\n/)) {
     const m = line.replace(/[\u200b\u200c\u200d\ufeff]/g, "").match(/^\s*([A-Za-z0-9._:\-\[\]=,]+)\s+-\s+(.+?)\s*$/);
@@ -137,10 +155,12 @@ const CURSOR_RULES = {
     "당신은 MakerHub 안에서 게임 프로젝트 폴더 하나를 돕는 에이전트입니다. 사용자는 한국어를 씁니다. 쉬운 존댓말(~합니다)로 짧고 분명하게 답합니다.",
     "이 폴더는 프로젝트의 작업용 복사본입니다. 파일을 만들고 고치면, 답이 끝난 뒤 사용자가 파일마다 승인한 것만 실제 프로젝트에 적용됩니다. 무엇을 왜 바꿨는지 짧게 정리해 주세요.",
     "셸 명령은 실행하지 않습니다. 명령이 필요하면 ```powershell 코드 블록으로 제안합니다(이 PC는 Windows PowerShell). 사용자가 블록의 버튼으로 실행하고 결과를 보내 줍니다.",
-    "돈이 드는 생성 도구(이미지·영상 생성 등)는 부를 수 없으니 제안만 합니다. 숫자는 파일에서 실제로 확인한 것만 말합니다.",
+    "제작 도구(플러그인)는 MCP 서버 makerhub의 plugin_list로 보고 plugin_call로 씁니다. plugin_call은 부를 때마다 사용자가 화면의 승인 카드로 허락해야 실행되고, 거절되면 실패로 돌아옵니다. 유료 도구는 부르기 전에 예상 비용과 입력을 말로 먼저 알리고, 승인한 입력 그대로만 실행됩니다.",
+    "plugin_call 결과에는 상태, 메시지, 결과 파일의 전체 경로, 작은 그림이 옵니다. 결과 파일 경로를 답에 적어 사용자가 알 수 있게 합니다. 결과 파일은 플러그인 결과 폴더에 있고 읽을 수 있습니다.",
+    "숫자는 파일에서 실제로 확인한 것만 말합니다.",
     "",
   ].join("\n"),
-  ".cursor/cli.json": JSON.stringify({ permissions: { allow: [], deny: ["Shell(*)"] } }, null, 2) + "\n",
+  ".cursor/cli.json": JSON.stringify({ permissions: { allow: ["Mcp(makerhub:plugin_list)", "Mcp(makerhub:plugin_call)"], deny: ["Shell(*)"] } }, null, 2) + "\n",
 };
 
 export class AgentSession {
@@ -196,6 +216,7 @@ export class AgentSession {
 
   // 대화 하나를 읽어 지금 대화로 둡니다.
   open(id) {
+    this.allowedPluginTools = new Set();
     const v = JSON.parse(readFileSync(this.convFile(id), "utf8"));
     this.conv = { id, title: v.title ?? null, created: v.created ?? Date.now() };
     this.ids = { claude: null, cursor: null, ...(v.ids ?? {}) };
@@ -209,6 +230,7 @@ export class AgentSession {
 
   // 빈 새 대화 (메시지를 보내야 파일이 생깁니다)
   start() {
+    this.allowedPluginTools = new Set();
     this.conv = { id: AgentSession.newId(), title: null, created: Date.now() };
     this.ids = { claude: null, cursor: null };
     this.events = [];
@@ -394,9 +416,9 @@ export class AgentSession {
   }
 
   // 승인 도구(MCP)가 부릅니다. 사람이 고를 때까지 기다립니다.
-  requestApproval(tool, input) {
+  requestApproval(tool, input, extra = {}) {
     const id = randomBytes(6).toString("hex");
-    this.push({ kind: "approval", id, tool, input: trimInput(input) });
+    this.push({ kind: "approval", id, tool, input: trimInput(input), ...extra });
     return new Promise((resolve) => {
       const timer = setTimeout(() => {
         if (!this.approvals.has(id)) return;
@@ -415,13 +437,40 @@ export class AgentSession {
     });
   }
 
-  decide(id, allow) {
+  decide(id, allow, remember = false) {
     const a = this.approvals.get(id);
     if (!a) throw new Error("이미 끝난 승인 요청입니다.");
     this.approvals.delete(id);
-    this.push({ kind: "approval-result", id, allow: Boolean(allow), by: "user" });
+    // 무료 플러그인 도구는 "이 대화에서 계속 허락"을 고를 수 있습니다 (유료는 안 됨).
+    if (allow && remember && a.rememberKey) (this.allowedPluginTools ??= new Set()).add(a.rememberKey);
+    this.push({ kind: "approval-result", id, allow: Boolean(allow), by: "user", remembered: Boolean(allow && remember && a.rememberKey) });
     a.resolve(Boolean(allow));
     this.save();
+  }
+
+  // 플러그인 도구 승인 (허브가 approval-request에서 부름). info = { key, paid, ... }
+  async approvePluginCall(input, info) {
+    if (!info.paid && this.allowedPluginTools?.has(info.key)) {
+      this.push({ kind: "info", text: `${info.pluginName} · ${info.toolTitle}: 이 대화에서 계속 허락한 도구라 바로 실행합니다.` });
+      return true;
+    }
+    const p = this.requestApproval("mcp__makerhub__plugin_call", input, { plugin: info });
+    const id = [...this.approvals.keys()].at(-1);
+    const a = this.approvals.get(id);
+    if (a && !info.paid) a.rememberKey = info.key;
+    const ok = await p;
+    // 유료 도구: 사람이 승인한 바로 그 입력만 한 번 실행할 수 있게 적어 둡니다 (2분 안).
+    if (ok && info.paid) (this.paidApprovals ??= []).push({ key: info.key, hash: info.argsHash, exp: Date.now() + 2 * 60 * 1000 });
+    return ok;
+  }
+
+  consumePaidApproval(key, hash) {
+    const now = Date.now();
+    this.paidApprovals = (this.paidApprovals ?? []).filter((x) => x.exp > now);
+    const i = this.paidApprovals.findIndex((x) => x.key === key && x.hash === hash);
+    if (i < 0) return false;
+    this.paidApprovals.splice(i, 1);
+    return true;
   }
 
   async send(engine, text, status) {
@@ -438,6 +487,7 @@ export class AgentSession {
     let sendText = text;
     if (engine === "cursor") {
       this.shadow.sync(); // 최신 프로젝트 상태로 복사본을 맞춥니다
+      this.writeCursorMcp();
       if (this.cursorRejected?.length) {
         sendText = `[MakerHub 알림] 지난번 변경 중 사용자가 거절해서 적용되지 않고 원래대로 돌아간 파일: ${[...new Set(this.cursorRejected)].join(", ")}\n\n${text}`;
         this.cursorRejected = [];
@@ -500,7 +550,8 @@ export class AgentSession {
             engine === "cursor"
               ? `& "${path.join(process.env.LOCALAPPDATA ?? "", "cursor-agent", "agent.cmd")}" login`
               : `& "${findClaude()}" auth login`;
-          this.push({ kind: "error", text: `${engine === "cursor" ? "Cursor Agent" : "Claude Code"} 로그인이 풀려 있습니다. PowerShell에서 한 번 실행해 다시 로그인해 주세요:\n${cmd}` });
+          if (engine === "cursor" && cursorKeySource?.()) this.push({ kind: "error", text: "Cursor API 키로 로그인하지 못했습니다. [AI 로그인 설정]에서 키를 다시 넣거나 지워 주세요." });
+          else this.push({ kind: "error", text: `${engine === "cursor" ? "Cursor Agent" : "Claude Code"} 로그인이 풀려 있습니다. PowerShell에서 한 번 실행해 다시 로그인해 주세요:\n${cmd}` });
         } else this.push({ kind: "error", text: `에이전트가 답 없이 끝났습니다 (종료 코드 ${code}).${tail ? `\n${tail}` : ""}` });
       }
       if (engine === "cursor") {
@@ -536,7 +587,7 @@ export class AgentSession {
       "--verbose",
       "--include-partial-messages",
       "--permission-mode", "default",
-      "--allowedTools", "Read,Glob,Grep,LS",
+      "--allowedTools", "Read,Glob,Grep,LS,mcp__makerhub__plugin_list",
       "--disallowedTools", "Bash,BashOutput,KillShell,WebFetch,WebSearch,Task,NotebookEdit",
       "--permission-prompt-tool", "mcp__makerhub__approve",
       "--mcp-config", mcpConfig,
@@ -544,22 +595,49 @@ export class AgentSession {
       "--setting-sources", "project",
       "--append-system-prompt", SYSTEM_PROMPT,
     ];
+    // 플러그인 결과 폴더도 읽을 수 있게 (plugin_call이 돌려준 파일 경로를 Read로 열도록)
+    for (const d of this.hub.pluginOutputDirs?.() ?? []) args.push("--add-dir", d);
     if (this.ids.claude) args.push("--resume", this.ids.claude);
     const model = this.hub.model?.("claude");
     if (model) args.push("--model", model);
     const c = claudeCmd(exe, args);
-    return { cmd: c.cmd, args: c.args, stdin: text, env: {} };
+    return { cmd: c.cmd, args: c.args, stdin: text, env: { MCP_TOOL_TIMEOUT: String(20 * 60 * 1000) } };
+  }
+
+  // 복사본의 .cursor/mcp.json: 허브 MCP 다리(plugin_list·plugin_call). 승인은 plugin_call 안에서 받습니다.
+  writeCursorMcp() {
+    const f = path.join(this.shadow.dir, ".cursor", "mcp.json");
+    mkdirSync(path.dirname(f), { recursive: true });
+    writeFileSync(
+      f,
+      JSON.stringify(
+        {
+          mcpServers: {
+            makerhub: {
+              command: process.execPath,
+              args: [this.hub.mcpScript],
+              env: { MAKERHUB_URL: this.hub.url(), MAKERHUB_AGENT_TOKEN: this.hub.token, MAKERHUB_APPROVE_IN_CALL: "1" },
+            },
+          },
+        },
+        null,
+        2,
+      ),
+    );
   }
 
   cursorSpec(text) {
     const c = findCursor();
     // 복사본에서 쓰기까지 하는 모드. 명령(셸)은 --force 없이 + 규칙 파일의 deny로 막습니다 (샌드박스는 macOS·Linux에서만 됨, Windows는 허용 목록 방식).
-    const args = [c.index, "-p", "--output-format", "stream-json", "--trust", "--sandbox", process.platform === "win32" ? "disabled" : "enabled", "--workspace", this.shadow.dir];
+    // --approve-mcps: 복사본의 makerhub MCP 다리를 묻지 않고 켭니다 (도구 실행 승인은 plugin_call이 허브 카드로 받음).
+    const args = [c.index, "-p", "--output-format", "stream-json", "--trust", "--approve-mcps", "--sandbox", process.platform === "win32" ? "disabled" : "enabled", "--workspace", this.shadow.dir];
+    // 플러그인 결과 폴더도 읽을 수 있게
+    for (const d of this.hub.pluginOutputDirs?.() ?? []) args.push("--add-dir", d);
     if (this.ids.cursor) args.push("--resume", this.ids.cursor);
     const model = this.hub.model?.("cursor");
     if (model) args.push("--model", model);
     args.push("--", text);
-    return { cmd: c.node, args, stdin: null, env: { CURSOR_INVOKED_AS: "agent" } };
+    return { cmd: c.node, args, stdin: null, env: cursorEnv() };
   }
 
   // Claude Code stream-json
@@ -607,7 +685,10 @@ export class AgentSession {
     if (m.type === "tool_call" && m.subtype === "started") {
       const key = Object.keys(m.tool_call ?? {})[0] ?? "tool";
       const args = m.tool_call?.[key]?.args ?? {};
-      this.push({ kind: "tool", name: key.replace(/ToolCall$/, ""), detail: args.path ?? args.pattern ?? args.globPattern ?? args.query ?? "" });
+      const inner = args.args ?? args.arguments ?? {};
+      const isMcp = /^mcp/i.test(key);
+      const detail = isMcp ? [args.toolName ?? args.name ?? "", inner.plugin, inner.tool].filter(Boolean).join(" · ") : args.path ?? args.pattern ?? args.globPattern ?? args.query ?? "";
+      this.push({ kind: "tool", name: isMcp ? "플러그인 도구" : key.replace(/ToolCall$/, ""), detail });
       return;
     }
     if (m.type === "result") {
@@ -625,6 +706,8 @@ function flatText(c) {
 }
 
 function toolDetail(name, input = {}) {
+  if (name === "mcp__makerhub__plugin_call") return `${input.plugin ?? "?"} · ${input.tool ?? "?"}`;
+  if (name === "mcp__makerhub__plugin_list") return "";
   return input.file_path ?? input.path ?? input.pattern ?? input.notebook_path ?? input.command ?? "";
 }
 

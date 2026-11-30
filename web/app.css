@@ -430,3 +430,16 @@ summary:hover { color: var(--ink); }
 .tf-video { max-width: 320px; border-radius: 6px; }
 .tf-files { flex-basis: 100%; margin: 0; padding-left: 18px; font-size: 12px; }
 .tf-files a { color: var(--accent); }
+
+/* 플러그인 실행 승인·결과 (에이전트 창) */
+.ag-approval.paid { border-color: var(--warn); }
+.ag-plugin-result { border: 1px solid var(--line-2); border-radius: 8px; padding: 8px 10px; display: flex; flex-direction: column; gap: 6px; background: var(--panel); }
+.ag-plugin-result.failed { border-color: var(--bad); }
+.ag-thumbs { display: flex; flex-wrap: wrap; gap: 6px; }
+.ag-thumbs img { max-width: 140px; max-height: 140px; border-radius: 6px; background: #222; }
+
+/* Cursor API 키 칸 */
+.wz-key { margin-top: 6px; }
+.wz-key summary { cursor: pointer; color: var(--muted, #9aa); font-size: 12px; }
+.wz-key-row { display: flex; gap: 6px; margin-top: 4px; }
+.wz-key-row input { flex: 1; min-width: 0; }

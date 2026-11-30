@@ -2,7 +2,7 @@
 // 허브의 /api/agent/* 를 짧은 간격으로 읽어 새 사건(event)만 그립니다.
 const A = { conv: null, after: 0, engines: null, engine: store("makerhub.agent.engine") || "claude", running: false, items: new Map(), curText: null, timer: null, project: null };
 
-const TOOL_LABEL = { Read: "읽음", Glob: "파일 찾기", Grep: "내용 찾기", LS: "목록", Edit: "고치기", Write: "쓰기", MultiEdit: "여러 곳 고치기", read: "읽음", glob: "파일 찾기", grep: "내용 찾기", ls: "목록" };
+const TOOL_LABEL = { mcp__makerhub__plugin_call: "플러그인 실행", mcp__makerhub__plugin_list: "플러그인 목록 보기", Read: "읽음", Glob: "파일 찾기", Grep: "내용 찾기", LS: "목록", Edit: "고치기", Write: "쓰기", MultiEdit: "여러 곳 고치기", read: "읽음", glob: "파일 찾기", grep: "내용 찾기", ls: "목록" };
 
 function agentOpen(open) {
   $(".wb").classList.toggle("agent-open", open);
@@ -104,7 +104,42 @@ function agentScrollBottom(force) {
   if (force || box.scrollTop + box.clientHeight >= box.scrollHeight - 80) box.scrollTop = box.scrollHeight;
 }
 
+// 플러그인 도구 실행 승인: 무엇을(무료/유료, 예상 비용) 어떤 입력으로 부르는지 보여 줍니다.
+function pluginApprovalCard(ev) {
+  const info = ev.plugin ?? {};
+  const inp = ev.input ?? {};
+  const status = h("span", { class: "ag-status" });
+  const yes = h("button", { class: "primary", onclick: () => decide(ev.id, true) }, info.paid ? "승인하고 실행 (유료)" : "승인");
+  const no = h("button", { onclick: () => decide(ev.id, false) }, "거절");
+  const keep = info.paid ? null : h("button", { title: "이 대화에서 이 도구는 다시 묻지 않습니다", onclick: () => decide(ev.id, true, true) }, "이 대화에서 계속 허락");
+  const cost = info.paid ? (info.costHint?.note ? `예상 비용: ${info.costHint.note}${info.costHint.source ? ` (출처: ${info.costHint.source})` : ""}` : "예상 비용: 설명 파일에 적혀 있지 않습니다.") : "무료 도구입니다.";
+  const card = h(
+    "div",
+    { class: `ag-approval${info.paid ? " paid" : ""}` },
+    h("div", { class: "ag-ap-head" }, h("b", {}, info.paid ? "유료 · 승인 필요" : "승인 필요"), h("span", {}, `${info.pluginName ?? inp.plugin} · ${info.toolTitle ?? inp.tool}을(를) 실행하려고 합니다`)),
+    h("p", { class: "msg" }, cost),
+    h("pre", { class: "ag-code" }, JSON.stringify(inp.arguments ?? {}, null, 2).slice(0, 3000)),
+    h("div", { class: "actions" }, yes, keep, no, status),
+  );
+  return { card, yes, no, keep, status };
+}
+
+// 플러그인 실행 결과: 그림은 바로 보이고, 나머지는 파일 이름만
+function pluginResult(ev) {
+  const url = (name) => `/api/tools/${ev.plugin}/jobs/${ev.job}/file?name=${encodeURIComponent(name)}`;
+  const imgs = (ev.files ?? []).filter((f) => f.type?.startsWith("image/")).slice(0, 6);
+  const others = (ev.files ?? []).filter((f) => !f.type?.startsWith("image/"));
+  return h(
+    "div",
+    { class: `ag-plugin-result ${ev.state}` },
+    h("div", { class: "ag-ap-head" }, h("b", {}, ev.state === "done" ? "결과" : ev.state === "cancelled" ? "취소됨" : "실패"), h("span", {}, `${ev.pluginName} · ${ev.tool}`), ev.state !== "done" ? h("span", { class: "msg" }, ev.message ?? "") : null),
+    imgs.length ? h("div", { class: "ag-thumbs" }, imgs.map((f) => h("a", { href: url(f.name), target: "_blank", rel: "noopener" }, h("img", { src: url(f.name), alt: f.name, loading: "lazy" })))) : null,
+    others.length ? h("p", { class: "msg" }, others.map((f) => f.name).join(", ")) : null,
+  );
+}
+
 function approvalCard(ev) {
+  if (ev.tool === "mcp__makerhub__plugin_call") return pluginApprovalCard(ev);
   const inp = ev.input ?? {};
   const file = inp.file_path ?? inp.path ?? inp.notebook_path ?? "";
   const preview = h("div", { class: "ag-preview" });
@@ -142,9 +177,9 @@ function relPath(p) {
   return root && n.toLowerCase().startsWith(root + "/") ? n.slice(root.length + 1) : n;
 }
 
-async function decide(id, allow) {
+async function decide(id, allow, remember = false) {
   try {
-    await post("/api/agent/decide", { id, allow });
+    await post("/api/agent/decide", { id, allow, remember });
     agentPoll();
   } catch (e) {
     alertErr(e);
@@ -179,13 +214,16 @@ function agentAppend(ev) {
     if (c) {
       c.yes.remove();
       c.no.remove();
-      c.status.textContent = ev.allow ? "승인했습니다" : ev.by === "user" ? "거절했습니다" : ev.by === "timeout" ? "시간이 지나 거절됐습니다" : "멈춰서 거절됐습니다";
+      c.keep?.remove();
+      c.status.textContent = ev.allow ? (ev.remembered ? "승인했습니다 (이 대화에서 계속 허락)" : "승인했습니다") : ev.by === "user" ? "거절했습니다" : ev.by === "timeout" ? "시간이 지나 거절됐습니다" : "멈춰서 거절됐습니다";
       c.status.className = `ag-status ${ev.allow ? "ok" : "bad"}`;
     }
   } else if (ev.kind === "error") {
     log.append(h("div", { class: "ag-note bad" }, ev.text));
   } else if (ev.kind === "info") {
     log.append(h("div", { class: "ag-note" }, ev.text));
+  } else if (ev.kind === "plugin-result") {
+    log.append(pluginResult(ev));
   }
 }
 

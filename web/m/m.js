@@ -249,10 +249,16 @@ function addEvent(ev) {
   else if (ev.kind === "tool") A.log.append(h("div", { class: "ag-tool" }, `${ev.name} ${relPath(ev.detail)}`));
   else if (ev.kind === "tool-error" || ev.kind === "error") A.log.append(h("div", { class: "ag-note bad" }, ev.text));
   else if (ev.kind === "info") A.log.append(h("div", { class: "ag-note" }, ev.text));
-  else if (ev.kind === "approval") {
+  else if (ev.kind === "plugin-result") {
+    const url = (name) => `/api/tools/${ev.plugin}/jobs/${ev.job}/file?name=${encodeURIComponent(name)}`;
+    const imgs = (ev.files ?? []).filter((f) => f.type?.startsWith("image/")).slice(0, 4);
+    A.log.append(h("div", { class: "ag-ap" }, h("b", {}, ev.state === "done" ? "결과" : "실패"), h("span", {}, `${ev.pluginName} · ${ev.tool}${ev.state !== "done" ? " · " + (ev.message ?? "") : ""}`), ...imgs.map((f) => h("img", { src: url(f.name), alt: f.name, class: "ag-thumb" }))));
+  } else if (ev.kind === "approval") {
     const inp = ev.input ?? {};
     const file = relPath(inp.file_path ?? inp.path ?? "");
+    const plug = ev.tool === "mcp__makerhub__plugin_call" ? ev.plugin ?? {} : null;
     const prev = [];
+    if (plug) prev.push(h("p", { class: "msg" }, plug.paid ? `유료 · ${plug.costHint?.note ?? "예상 비용 정보 없음"}` : "무료 도구입니다."), h("pre", { class: "ag-code" }, JSON.stringify(inp.arguments ?? {}, null, 2).slice(0, 1500)));
     if (ev.tool === "Write") prev.push(h("pre", { class: "ag-diff add" }, String(inp.content ?? "").slice(0, 3000)));
     else if (ev.tool === "Edit" || ev.tool === "MultiEdit")
       for (const e of (ev.tool === "MultiEdit" ? inp.edits ?? [] : [inp]).slice(0, 4))
@@ -260,12 +266,14 @@ function addEvent(ev) {
     else if (ev.tool === "Delete") prev.push(h("pre", { class: "ag-diff del" }, String(inp.content ?? "").slice(0, 1500) || "(빈 파일)"));
     else if (ev.tool === "Binary") prev.push(h("p", { class: "msg" }, inp.note ?? "글이 아닌 파일입니다."));
     const status = h("span", { class: "ag-status" });
-    const yes = h("button", { class: "primary" }, "승인");
+    const yes = h("button", { class: "primary" }, plug?.paid ? "승인하고 실행" : "승인");
     const no = h("button", {}, "거절");
-    const decide = async (allow) => {
+    const keep = plug && !plug.paid ? h("button", {}, "이 대화에서 계속 허락") : null;
+    const decide = async (allow, remember = false) => {
       yes.disabled = no.disabled = true;
+      if (keep) keep.disabled = true;
       try {
-        await post("/api/agent/decide", { id: ev.id, allow });
+        await post("/api/agent/decide", { id: ev.id, allow, remember });
         pollAgent();
       } catch (e) {
         status.textContent = e.message;
@@ -273,9 +281,10 @@ function addEvent(ev) {
     };
     yes.onclick = () => decide(true);
     no.onclick = () => decide(false);
+    if (keep) keep.onclick = () => decide(true, true);
     const row = h("div", { class: "row" }, yes, no);
     A.items.set(ev.id, { row, status });
-    A.log.append(h("div", { class: "ag-ap" }, h("b", {}, "승인 필요"), h("span", {}, file ? `${file} 파일을 ${ev.tool === "Write" || (ev.tool === "Binary" && ev.op === "add") ? "새로 쓰려고" : ev.tool === "Delete" ? "지우려고" : "고치려고"} 합니다` : `${ev.tool} 사용`), ...prev, row, status));
+    A.log.append(h("div", { class: "ag-ap" }, h("b", {}, plug?.paid ? "유료 · 승인 필요" : "승인 필요"), h("span", {}, plug ? `${plug.pluginName} · ${plug.toolTitle}을(를) 실행하려고 합니다` : file ? `${file} 파일을 ${ev.tool === "Write" || (ev.tool === "Binary" && ev.op === "add") ? "새로 쓰려고" : ev.tool === "Delete" ? "지우려고" : "고치려고"} 합니다` : `${ev.tool} 사용`), ...prev, row, keep, status));
     navigator.vibrate?.(80);
   } else if (ev.kind === "approval-result") {
     const it = A.items.get(ev.id);

@@ -6,7 +6,7 @@ import path from "node:path";
 const SKIP_DIRS = new Set([".git", "node_modules", ".makerhub", ".venv", "__pycache__", ".godot", ".import"]);
 const MAX_FILE = 30 * 1024 * 1024; // 이보다 큰 파일은 복사하지 않습니다 (Cursor가 고칠 일이 없는 큰 그림·영상)
 // 허브가 복사본에만 넣는 파일 (Cursor 규칙). 변경 목록에서 뺍니다.
-export const MANAGED = new Set([".cursor/rules/makerhub.mdc", ".cursor/cli.json", ".cursor/hooks.json", ".cursor/makerhub-deny.mjs"]);
+export const MANAGED = new Set([".cursor/rules/makerhub.mdc", ".cursor/cli.json", ".cursor/hooks.json", ".cursor/makerhub-deny.mjs", ".cursor/mcp.json"]);
 
 const rel = (root, abs) => path.relative(root, abs).split(path.sep).join("/");
 

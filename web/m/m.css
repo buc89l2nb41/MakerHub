@@ -96,3 +96,4 @@ video, audio { width: 100%; }
 .tf-video { width: 100%; border-radius: 8px; }
 .tf-files { margin: 0; padding-left: 18px; font-size: 13px; }
 .tf-files a { color: var(--accent); }
+.ag-thumb { max-width: 100%; border-radius: 8px; background: #222; }
