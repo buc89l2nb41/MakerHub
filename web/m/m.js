@@ -41,7 +41,7 @@ const store = {
     } catch {}
   },
 };
-const M = { view: "home", tab: "agent", project: null, after: 0, timer: null, engine: store.get("mh.engine") || "claude", dir: "", file: null, cur: null };
+const M = { draft: "", refs: [], view: "home", tab: "agent", project: null, after: 0, timer: null, engine: store.get("mh.engine") || "claude", dir: "", file: null, cur: null };
 const main = $("#m-main");
 
 function setNet(ok) {
@@ -154,7 +154,58 @@ function renderAgent() {
   const sel = h("select", {});
   const log = h("div", { class: "ag-log" });
   const box = h("textarea", { rows: 1, placeholder: "에이전트에게 말하기" });
+  box.value = M.draft;
+  box.addEventListener("input", () => (M.draft = box.value));
+  // 참고 폴더: PC 폴더를 둘러보고 골라 이 대화에서 에이전트가 읽게 합니다.
+  const refsRow = h("div", { class: "ag-chips" });
+  const drawRefs = () =>
+    put(
+      refsRow,
+      ...M.refs.map((d) =>
+        h(
+          "span",
+          { class: "ag-chip", title: d },
+          "📁 " + (d.split(/[\\/]/).filter(Boolean).pop() ?? d),
+          h(
+            "button",
+            {
+              onclick: async () => {
+                try {
+                  M.refs = (await post("/api/agent/refs", { dir: d, on: false })).refs;
+                  drawRefs();
+                } catch (e) {
+                  handleErr(e);
+                }
+              },
+            },
+            "×",
+          ),
+        ),
+      ),
+    );
+  const folderBtn = h("button", { title: "PC 폴더를 참고 폴더로 붙이기", onclick: () => pickPcFolder("") }, "📁");
   const send = h("button", { class: "primary" }, "보내기");
+  // 사진 붙이기: 고른 사진을 허브에 올리고, 보낼 때 에이전트에게 같이 넘깁니다.
+  let attach = [];
+  const chips = h("div", { class: "ag-chips" });
+  const attachUrl = (name) => `/api/agent/attach-file?name=${encodeURIComponent(name)}`;
+  const drawChips = () => put(chips, ...attach.map((x, i) => h("span", { class: "ag-chip" }, x.image ? h("img", { src: attachUrl(x.name), alt: "" }) : x.label, h("button", { onclick: () => ((attach = attach.filter((_, j) => j !== i)), drawChips()) }, "×"))));
+  const picker = h("input", { type: "file", accept: "image/*", multiple: true, hidden: true });
+  picker.onchange = async () => {
+    for (const f of picker.files) {
+      try {
+        const res = await fetch(`/api/agent/attach?name=${encodeURIComponent(f.name || "photo.jpg")}`, { method: "POST", body: f });
+        const r = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(r.error ?? `HTTP ${res.status}`);
+        attach.push(r);
+      } catch (e) {
+        log.append(h("div", { class: "ag-note bad" }, `${f.name}: ${e.message}`));
+      }
+    }
+    picker.value = "";
+    drawChips();
+  };
+  const photo = h("button", { title: "사진 붙이기", onclick: () => picker.click() }, "📎");
   const newBtn = h("button", {}, "새 대화");
   const model = h("select", { class: "m-model" });
   const convSel = h("select", { class: "m-model" });
@@ -191,8 +242,11 @@ function renderAgent() {
     const text = box.value.trim();
     if (!text) return;
     try {
-      await post("/api/agent/send", { engine: M.engine, text });
+      await post("/api/agent/send", { engine: M.engine, text, attachments: attach.map((x) => x.name) });
       box.value = "";
+      M.draft = "";
+      attach = [];
+      drawChips();
       pollAgent();
     } catch (e) {
       log.append(h("div", { class: "ag-note bad" }, e.message));
@@ -202,8 +256,9 @@ function renderAgent() {
     box.style.height = "auto";
     box.style.height = Math.min(140, box.scrollHeight) + "px";
   });
-  agentEls = { sel, model, convSel, conv: null, log, box, send, cur: null, items: new Map(), running: false };
-  put(main, h("div", { class: "ag" }, h("div", { class: "ag-top" }, convSel, newBtn), h("div", { class: "ag-top" }, sel, model), log, h("div", { class: "ag-compose" }, box, send)));
+  agentEls = { sel, model, convSel, conv: null, log, box, send, cur: null, items: new Map(), running: false, drawRefs };
+  put(main, h("div", { class: "ag" }, h("div", { class: "ag-top" }, convSel, newBtn), h("div", { class: "ag-top" }, sel, model), log, refsRow, chips, h("div", { class: "ag-compose" }, photo, folderBtn, picker, box, send)));
+  drawRefs();
   loadPhoneConvs(convSel);
   pollAgent(true);
 }
@@ -245,7 +300,7 @@ function addEvent(ev) {
   }
   if (ev.kind === "turn") return;
   A.cur = null;
-  if (ev.kind === "user") A.log.append(h("div", { class: "ag-user" }, ev.text));
+  if (ev.kind === "user") A.log.append(h("div", { class: "ag-user" }, ev.text, ...(ev.files ?? []).filter((f) => f.image).map((f) => h("img", { src: `/api/agent/attach-file?name=${encodeURIComponent(f.name)}`, alt: f.label, class: "ag-thumb" }))));
   else if (ev.kind === "tool") A.log.append(h("div", { class: "ag-tool" }, `${ev.name} ${relPath(ev.detail)}`));
   else if (ev.kind === "tool-error" || ev.kind === "error") A.log.append(h("div", { class: "ag-note bad" }, ev.text));
   else if (ev.kind === "info") A.log.append(h("div", { class: "ag-note" }, ev.text));
@@ -314,14 +369,18 @@ async function pollAgent(fresh = false) {
     }
     const nearBottom = main.scrollTop + main.clientHeight >= main.scrollHeight - 120;
     for (const ev of s.events) {
+      if (ev.seq <= M.after) continue; // 동시에 두 번 읽었을 때 같은 사건을 두 번 그리지 않게
       addEvent(ev);
       M.after = ev.seq;
     }
     if (s.events.length && nearBottom) main.scrollTop = main.scrollHeight;
+    if (JSON.stringify(s.refs ?? []) !== JSON.stringify(M.refs)) {
+      M.refs = s.refs ?? [];
+      A.drawRefs?.();
+    }
     A.running = s.running;
     A.send.textContent = s.running ? "멈추기" : "보내기";
     A.send.className = s.running ? "" : "primary";
-    if (!A.log.childElementCount) A.log.append(h("p", { class: "msg" }, "이 프로젝트에 대해 물어보거나 시킵니다. 파일을 고치려 하면 여기 승인 카드가 뜹니다."));
     M.timer = setTimeout(pollAgent, s.running || s.pending?.length ? 700 : 2500);
   } catch (e) {
     handleErr(e, () => (M.timer = setTimeout(pollAgent, 3000)));
@@ -351,7 +410,7 @@ async function renderFiles() {
       else if (meta.kind === "video") view = h("video", { src: fileUrl(M.file), controls: true, playsinline: true });
       else if (meta.kind === "audio") view = h("audio", { src: fileUrl(M.file), controls: true });
       else view = h("p", { class: "msg" }, "휴대폰에서 미리 볼 수 없는 파일입니다.");
-      put(main, crumbs, view);
+      put(main, crumbs, h("div", { class: "m-file-bar" }, h("button", { onclick: () => toAgent(M.file) }, "에이전트에게 보내기")), view);
     } catch (e) {
       handleErr(e);
     }
@@ -368,15 +427,63 @@ async function renderFiles() {
         .filter((e) => e.name !== ".gitkeep")
         .map((e) =>
           h(
-            "button",
-            { class: "m-item", onclick: () => (e.dir ? ((M.dir = e.path), renderFiles()) : ((M.file = e.path), renderFiles())) },
-            h("span", { class: "t" }, h("b", {}, `${e.dir ? "📁 " : ""}${e.name}`), e.dir ? null : h("small", {}, `${e.size > 1048576 ? (e.size / 1048576).toFixed(1) + "MB" : Math.max(1, Math.round(e.size / 1024)) + "KB"}`)),
+            "div",
+            { class: "m-item" },
+            h(
+              "span",
+              { class: "t", onclick: () => (e.dir ? ((M.dir = e.path), renderFiles()) : ((M.file = e.path), renderFiles())) },
+              h("b", {}, `${e.dir ? "📁 " : ""}${e.name}`),
+              e.dir ? null : h("small", {}, `${e.size > 1048576 ? (e.size / 1048576).toFixed(1) + "MB" : Math.max(1, Math.round(e.size / 1024)) + "KB"}`),
+            ),
+            h("button", { class: "m-to-agent", title: "에이전트 입력칸에 이 경로 넣기", onclick: () => toAgent(e.path + (e.dir ? "/" : "")) }, "에이전트에게"),
           ),
         ),
     );
     put(main, crumbs, d.entries.length ? list : h("p", { class: "msg" }, "비어 있습니다."));
   } catch (e) {
     handleErr(e);
+  }
+}
+
+// 파일 탭에서 고른 경로를 에이전트 입력칸에 넣고 에이전트 탭으로 갑니다.
+function toAgent(rel) {
+  M.draft = `${M.draft ? M.draft.replace(/\s*$/, " ") : ""}\`${rel}\` `;
+  showTab("agent");
+}
+
+// PC 폴더 둘러보기 → 참고 폴더로 붙이기 (폴더 이름만 보임, 시스템 폴더는 허브가 막음)
+async function pickPcFolder(p) {
+  clearTimeout(M.timer);
+  put(main, h("p", { class: "msg" }, "불러오는 중…"));
+  try {
+    const d = await api(`/api/fs/dirs?path=${encodeURIComponent(p)}`);
+    const back = h("button", { onclick: () => (d.parent === null ? renderAgent() : pickPcFolder(d.parent)) }, d.parent === null ? "닫기" : "‹ 위로");
+    const use = d.path
+      ? h(
+          "button",
+          {
+            class: "primary",
+            onclick: async () => {
+              try {
+                M.refs = (await post("/api/agent/refs", { dir: d.path, on: true })).refs;
+                renderAgent();
+              } catch (e) {
+                alert(e.message);
+              }
+            },
+          },
+          "이 폴더를 참고",
+        )
+      : null;
+    put(
+      main,
+      h("div", { class: "m-head" }, "참고 폴더 고르기"),
+      h("p", { class: "msg" }, d.path ? d.path : "PC의 폴더를 골라 이 대화에서 에이전트가 읽을 수 있게 합니다. 시스템 폴더와 MakerHub 폴더는 고를 수 없습니다."),
+      h("div", { class: "row" }, back, use),
+      d.dirs.length ? h("div", { class: "m-list" }, d.dirs.map((x) => h("button", { class: "m-item", onclick: () => pickPcFolder(x.path) }, h("span", { class: "t" }, h("b", {}, `📁 ${x.name}`))))) : h("p", { class: "msg" }, "안에 폴더가 없습니다."),
+    );
+  } catch (e) {
+    put(main, h("p", { class: "msg bad" }, e.message), h("button", { onclick: () => renderAgent() }, "돌아가기"));
   }
 }
 

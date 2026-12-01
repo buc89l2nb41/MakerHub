@@ -33,6 +33,10 @@ const ALLOW = [
   ["GET", /^\/api\/agent\/sessions$/],
   ["POST", /^\/api\/agent\/switch$/],
   ["POST", /^\/api\/agent\/(send|stop|new|decide)$/],
+  ["POST", /^\/api\/agent\/attach$/], // 휴대폰 사진 붙이기 (경로로 붙이기·참고 폴더는 PC에서만)
+  ["GET", /^\/api\/agent\/attach-file$/],
+  ["POST", /^\/api\/agent\/refs$/], // 참고 폴더 (시스템 폴더 등은 허브가 막음)
+  ["GET", /^\/api\/fs\/dirs$/], // PC 폴더 이름 둘러보기 (파일 내용은 안 줌)
 ];
 
 const plainIp = (a) => String(a ?? "").replace(/^::ffff:/, "");

@@ -126,7 +126,12 @@ export function openProject(dir) {
     } catch {}
     return { dir: path.resolve(dir), config: { name: raw.name || path.basename(dir), kind: "plugin", pluginId: raw.id ?? null, categories: [] } };
   }
-  throw new Error(`MakerHub 프로젝트나 플러그인 폴더가 아닙니다 (makerhub.json 없음): ${dir}`);
+  // 그 밖의 폴더는 그대로 작업 폴더로 엽니다 (Cursor처럼). 폴더에 설정 파일을 만들지 않습니다.
+  if (!path.isAbsolute(String(dir ?? ""))) throw new Error("폴더 전체 경로가 필요합니다.");
+  const abs = path.resolve(String(dir));
+  if (!existsSync(abs) || !statSync(abs).isDirectory()) throw new Error(`폴더가 없습니다: ${abs}`);
+  if (path.dirname(abs) === abs) throw new Error("드라이브 맨 위(예: D:\\)는 열 수 없습니다. 작업할 폴더를 골라 주세요.");
+  return { dir: abs, config: { name: path.basename(abs), kind: "folder", categories: [] } };
 }
 
 // 화면에 보여 줄 폴더 구조 (숨김 폴더와 .gitkeep 제외, 깊이 제한)
@@ -152,7 +157,10 @@ export function listAssets(dir) {
   for (const cat of readdirSync(base, { withFileTypes: true }).filter((e) => e.isDirectory()))
     for (const a of readdirSync(path.join(base, cat.name), { withFileTypes: true }).filter((e) => e.isDirectory())) {
       const f = path.join(base, cat.name, a.name, "asset.json");
-      if (existsSync(f)) out.push(JSON.parse(readFileSync(f, "utf8")));
+      if (!existsSync(f)) continue;
+      try {
+        out.push(JSON.parse(readFileSync(f, "utf8")));
+      } catch {} // MakerHub 프로젝트가 아닌 폴더의 다른 asset.json은 건너뜁니다
     }
   return out;
 }

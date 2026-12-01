@@ -1,6 +1,6 @@
 // 에이전트 창 (작업 화면 오른쪽). app.js의 h, $, api, post를 씁니다.
 // 허브의 /api/agent/* 를 짧은 간격으로 읽어 새 사건(event)만 그립니다.
-const A = { conv: null, after: 0, engines: null, engine: store("makerhub.agent.engine") || "claude", running: false, items: new Map(), curText: null, timer: null, project: null };
+const A = { attach: [], refs: [], conv: null, after: 0, engines: null, engine: store("makerhub.agent.engine") || "claude", running: false, items: new Map(), curText: null, timer: null, project: null };
 
 const TOOL_LABEL = { mcp__makerhub__plugin_call: "플러그인 실행", mcp__makerhub__plugin_list: "플러그인 목록 보기", Read: "읽음", Glob: "파일 찾기", Grep: "내용 찾기", LS: "목록", Edit: "고치기", Write: "쓰기", MultiEdit: "여러 곳 고치기", read: "읽음", glob: "파일 찾기", grep: "내용 찾기", ls: "목록" };
 
@@ -200,7 +200,15 @@ function agentAppend(ev) {
   if (ev.kind !== "turn") A.curText = null;
   if (ev.kind === "turn") return;
   if (ev.kind === "user") {
-    log.append(h("div", { class: "ag-msg user" }, h("div", { class: "ag-who" }, ev.engine === "cursor" ? "나 → Cursor" : "나 → Claude"), h("div", { class: "ag-p" }, ev.text)));
+    log.append(
+      h(
+        "div",
+        { class: "ag-msg user" },
+        h("div", { class: "ag-who" }, ev.engine === "cursor" ? "나 → Cursor" : "나 → Claude"),
+        h("div", { class: "ag-p" }, ev.text),
+        ev.files?.length ? h("div", { class: "ag-thumbs" }, ev.files.map((f) => (f.image ? h("a", { href: attachUrl(f.name), target: "_blank", rel: "noopener" }, h("img", { src: attachUrl(f.name), alt: f.label, loading: "lazy" })) : h("span", { class: "ag-chip" }, "📄 ", f.label)))) : null,
+      ),
+    );
   } else if (ev.kind === "tool") {
     log.append(h("div", { class: "ag-tool" }, h("span", { class: "ag-tool-name" }, TOOL_LABEL[ev.name] ?? ev.name), " ", h("span", {}, relPath(ev.detail ?? ""))));
   } else if (ev.kind === "tool-error") {
@@ -313,7 +321,6 @@ function loginWatch(engine) {
           clearInterval(A.loginWatch.timer);
           A.loginWatch = null;
           renderEngines();
-          $("#ag-log .ag-empty")?.remove();
           $("#ag-log").append(h("div", { class: "ag-note" }, `${s.engines[engine].name}에 로그인했습니다. 이제 보낼 수 있습니다.`));
           agentScrollBottom(true);
         }
@@ -339,6 +346,8 @@ async function agentPoll(fresh = false) {
     A.after = 0;
     A.items.clear();
     A.curText = null;
+    A.attach = [];
+    renderAttach();
     $("#ag-log").replaceChildren();
   }
   try {
@@ -357,19 +366,21 @@ async function agentPoll(fresh = false) {
       if (!$("#ag-list").hidden) agentList();
     }
     $("#ag-title").textContent = s.conv?.title ?? "";
+    if (JSON.stringify(s.refs ?? []) !== JSON.stringify(A.refs)) {
+      A.refs = s.refs ?? [];
+      renderRefs();
+    }
     A.engines = s.engines;
     if (A.after === 0 && s.engine) A.engine = store("makerhub.agent.engine") || s.engine;
     renderEngines();
     for (const ev of s.events) {
+      if (ev.seq <= A.after) continue; // 동시에 두 번 읽었을 때 같은 사건을 두 번 그리지 않게
       agentAppend(ev);
       A.after = ev.seq;
     }
     if (s.events.length) agentScrollBottom(false);
     A.running = s.running;
     renderRunning();
-    if (!$("#ag-log").childElementCount)
-      $("#ag-log").append(h("div", { class: "ag-empty" }, h("p", {}, "이 프로젝트에 대해 물어보거나 시킵니다."), h("p", { class: "msg" }, "예) 아트 방향.md를 읽고 주인공 설정에 맞는 동작 목록을 제안해 줘"), h("p", { class: "msg" }, "파일을 고치려 하면 여기 승인 카드가 뜹니다.")));
-    else $("#ag-log .ag-empty")?.remove();
   } catch {}
   A.timer = setTimeout(agentPoll, A.running ? 350 : 2000);
 }
@@ -383,14 +394,15 @@ async function agentSend() {
   const text = box.value.trim();
   if (!text) return;
   try {
-    await post("/api/agent/send", { engine: A.engine, text });
+    await post("/api/agent/send", { engine: A.engine, text, attachments: A.attach.map((x) => x.name) });
     box.value = "";
+    A.attach = [];
+    renderAttach();
     A.running = true;
     renderRunning();
     agentPoll();
     setTimeout(() => agentScrollBottom(true), 400);
   } catch (e) {
-    $("#ag-log .ag-empty")?.remove();
     $("#ag-log").append(h("div", { class: "ag-note bad" }, e.message));
     agentScrollBottom(true);
   }
@@ -496,3 +508,167 @@ setInterval(() => {
   if (!A.timer) agentPoll();
 }, 3000);
 agentPoll();
+
+
+// ---------- 그림·파일 붙이기, 참고 폴더 ----------
+const attachUrl = (name) => `/api/agent/attach-file?name=${encodeURIComponent(name)}`;
+const baseName = (p) => String(p).split(/[\\/]/).filter(Boolean).pop() ?? p;
+
+function agentNote(text, bad = false) {
+  $("#ag-log").append(h("div", { class: `ag-note${bad ? " bad" : ""}` }, text));
+  agentScrollBottom(true);
+}
+
+function renderAttach() {
+  const box = $("#ag-attach");
+  box.hidden = !A.attach.length;
+  box.replaceChildren(
+    ...A.attach.map((x, i) =>
+      h(
+        "span",
+        { class: "ag-chip", title: x.label },
+        x.image ? h("img", { src: attachUrl(x.name), alt: "" }) : "📄",
+        h("span", { class: "ag-chip-name" }, x.label),
+        h("button", { class: "ag-chip-x", title: "빼기", onclick: () => (A.attach.splice(i, 1), renderAttach()) }, "×"),
+      ),
+    ),
+  );
+}
+
+function renderRefs() {
+  const box = $("#ag-refs");
+  box.hidden = !A.refs.length;
+  box.replaceChildren(
+    h("span", { class: "ag-chips-label" }, "참고 폴더"),
+    ...A.refs.map((d) =>
+      h(
+        "span",
+        { class: "ag-chip", title: d },
+        "📁 ",
+        h("span", { class: "ag-chip-name" }, baseName(d)),
+        h(
+          "button",
+          {
+            class: "ag-chip-x",
+            title: "이 대화에서 빼기",
+            onclick: async () => {
+              try {
+                A.refs = (await post("/api/agent/refs", { dir: d, on: false })).refs;
+                renderRefs();
+              } catch (e) {
+                agentNote(e.message, true);
+              }
+            },
+          },
+          "×",
+        ),
+      ),
+    ),
+  );
+}
+
+async function uploadFile(file) {
+  const res = await fetch(`/api/agent/attach?name=${encodeURIComponent(file.name || "image.png")}`, { method: "POST", body: file });
+  const r = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(r.error ?? `HTTP ${res.status}`);
+  A.attach.push(r);
+  renderAttach();
+}
+
+async function addRef(dir) {
+  const r = await post("/api/agent/refs", { dir, on: true });
+  A.refs = r.refs;
+  renderRefs();
+}
+
+// 데스크톱 앱: Windows 탐색기에서 끌어다 놓은 파일·폴더의 실제 경로가 옵니다 (src-tauri/src/main.rs).
+window.makerhubDrop = async (paths) => {
+  if ($("#workbench").hidden || !P.data?.current) return;
+  if (!$(".wb").classList.contains("agent-open")) agentOpen(true);
+  for (const p of paths ?? []) {
+    try {
+      const r = await post("/api/agent/attach-path", { path: p });
+      if (r.ref) {
+        A.refs = r.refs;
+        renderRefs();
+      } else {
+        A.attach.push(r);
+        renderAttach();
+      }
+    } catch (e) {
+      agentNote(e.message, true);
+    }
+  }
+};
+
+(() => {
+  const panel = $("#agent");
+  panel.addEventListener("dragover", (e) => {
+    e.preventDefault();
+    panel.classList.add("ag-drop");
+  });
+  panel.addEventListener("dragleave", (e) => {
+    if (!panel.contains(e.relatedTarget)) panel.classList.remove("ag-drop");
+  });
+  panel.addEventListener("drop", async (e) => {
+    e.preventDefault();
+    panel.classList.remove("ag-drop");
+    // MakerHub 탐색기에서 끌어 온 파일·폴더: 경로를 입력칸에 넣습니다.
+    const inner = e.dataTransfer.getData("text/x-makerhub-path");
+    if (inner) {
+      const box = $("#ag-input");
+      const ins = `\`${inner}\` `;
+      const at = box.selectionStart ?? box.value.length;
+      box.value = box.value.slice(0, at) + ins + box.value.slice(at);
+      box.focus();
+      return;
+    }
+    const items = [...(e.dataTransfer.items ?? [])];
+    const files = [...(e.dataTransfer.files ?? [])];
+    for (let i = 0; i < files.length; i++) {
+      const entry = items[i]?.webkitGetAsEntry?.();
+      if (entry?.isDirectory) {
+        agentNote(`"${files[i].name}" 폴더: 브라우저에서는 폴더 위치를 알 수 없습니다. 아래 📁 버튼으로 고르거나, 데스크톱 앱에서 끌어다 놓아 주세요.`, true);
+        continue;
+      }
+      try {
+        await uploadFile(files[i]);
+      } catch (err) {
+        agentNote(`${files[i].name}: ${err.message}`, true);
+      }
+    }
+  });
+  $("#ag-input").addEventListener("paste", async (e) => {
+    const files = [...(e.clipboardData?.files ?? [])];
+    if (!files.length) return;
+    e.preventDefault();
+    for (const f of files) {
+      try {
+        await uploadFile(f);
+      } catch (err) {
+        agentNote(err.message, true);
+      }
+    }
+  });
+  const picker = h("input", { type: "file", multiple: true, hidden: true });
+  picker.onchange = async () => {
+    for (const f of picker.files) {
+      try {
+        await uploadFile(f);
+      } catch (err) {
+        agentNote(`${f.name}: ${err.message}`, true);
+      }
+    }
+    picker.value = "";
+  };
+  document.body.append(picker);
+  $("#ag-add-file").onclick = () => picker.click();
+  $("#ag-add-ref").onclick = async () => {
+    try {
+      const dir = await browseFolder("에이전트가 참고할 폴더를 고르세요 (이 대화에서 읽을 수 있게 됩니다)", P.data?.current?.dir);
+      if (dir) await addRef(dir);
+    } catch (e) {
+      agentNote(e.message, true);
+    }
+  };
+})();

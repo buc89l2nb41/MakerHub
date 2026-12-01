@@ -164,6 +164,16 @@ fn main() {
             }
             let window = builder.build()?;
 
+            // Windows 탐색기에서 끌어다 놓은 파일·폴더: 실제 경로를 화면(web/agent.js의 makerhubDrop)에 넘깁니다.
+            // 브라우저 화면만으로는 폴더 경로를 알 수 없어서 데스크톱 앱에서만 이렇게 합니다.
+            let drop_target = window.clone();
+            window.on_window_event(move |event| {
+                if let tauri::WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) = event {
+                    let list: Vec<String> = paths.iter().map(|p| js_string(&p.to_string_lossy())).collect();
+                    let _ = drop_target.eval(&format!("window.makerhubDrop && window.makerhubDrop([{}])", list.join(",")));
+                }
+            });
+
             std::thread::spawn(move || match start_hub(&root, data.as_deref()) {
                 Ok((child, url)) => {
                     if let Ok(mut g) = handle.state::<Hub>().0.lock() {

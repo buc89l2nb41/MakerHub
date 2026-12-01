@@ -294,6 +294,45 @@ function runPluginCheck(t, withPaid) {
   });
 }
 
+// ---------- PC 폴더 둘러보기 (휴대폰용) ----------
+const BLOCKED_NAMES = new Set(["windows", "program files", "program files (x86)", "programdata", "appdata", "$recycle.bin", "system volume information", "recovery", "perflogs", ".ssh", ".gnupg", ".aws", ".azure", ".kube", ".docker", ".cursor", ".claude", ".config"]);
+function pcFolderBlocked(p) {
+  if (!p || !path.isAbsolute(p)) return true;
+  const abs = path.resolve(p);
+  const parts = abs.split(/[\\/]/).filter(Boolean).map((x) => x.toLowerCase());
+  if (parts.some((x) => BLOCKED_NAMES.has(x))) return true;
+  const low = abs.toLowerCase();
+  for (const d of [DATA, CONFIG, ROOT]) {
+    const r = path.resolve(d).toLowerCase();
+    if (low === r || low.startsWith(r + path.sep)) return true; // 허브 자신의 폴더(설정·키가 있음)
+  }
+  return false;
+}
+function pcFolderList(p) {
+  if (!p) {
+    const home = process.env.USERPROFILE ?? process.env.HOME ?? "";
+    const places = [
+      ...["Desktop", "Documents", "Downloads", "Pictures"].map((n) => ({ name: n === "Desktop" ? "바탕 화면" : n === "Documents" ? "문서" : n === "Downloads" ? "다운로드" : "사진", path: path.join(home, n) })),
+      ...projects.recent.map((d) => ({ name: `최근: ${path.basename(d)}`, path: d })),
+      ...(process.platform === "win32" ? "CDEFGHIJ".split("").map((l) => ({ name: `${l}: 드라이브`, path: `${l}:\\` })) : [{ name: "/", path: "/" }]),
+    ];
+    return { path: "", parent: null, dirs: places.filter((x) => existsSync(x.path) && !pcFolderBlocked(x.path)) };
+  }
+  if (pcFolderBlocked(p) || !existsSync(p) || !statSync(p).isDirectory()) throw new Error("열 수 없는 폴더입니다.");
+  const abs = path.resolve(p);
+  let dirs = [];
+  try {
+    dirs = readdirSync(abs, { withFileTypes: true })
+      .filter((e) => e.isDirectory() && !e.name.startsWith(".") && !e.name.startsWith("$"))
+      .map((e) => ({ name: e.name, path: path.join(abs, e.name) }))
+      .filter((x) => !pcFolderBlocked(x.path))
+      .sort((a, b) => a.name.localeCompare(b.name))
+      .slice(0, 500);
+  } catch {}
+  const up = path.dirname(abs);
+  return { path: abs, parent: up === abs ? "" : up, dirs };
+}
+
 // ---------- 에이전트가 쓰는 플러그인 도구 ----------
 const argsHash = (args) => createHash("sha256").update(JSON.stringify(args ?? {})).digest("hex");
 
@@ -484,9 +523,12 @@ function serveStatic(req, res, pathname) {
     res.writeHead(200, { "content-type": MIME[path.extname(file)] ?? "application/octet-stream", "cache-control": "no-store" });
     return res.end(readFileSync(file));
   }
-  if (!file.startsWith(WEB) || !existsSync(file)) return send(res, 404, { error: "없음" });
-  res.writeHead(200, { "content-type": MIME[path.extname(file)] ?? "application/octet-stream", "cache-control": "no-store" });
-  res.end(readFileSync(file));
+  let f = file;
+  if (f.startsWith(WEB) && existsSync(f) && statSync(f).isDirectory()) f = path.join(f, "index.html"); // /m/ → m/index.html
+  if (!f.startsWith(WEB) || !existsSync(f) || !statSync(f).isFile()) return send(res, 404, { error: "없음" });
+  const data = readFileSync(f);
+  res.writeHead(200, { "content-type": MIME[path.extname(f)] ?? "application/octet-stream", "cache-control": "no-store" });
+  res.end(data);
 }
 
 // PC 입구(127.0.0.1)와 휴대폰 입구(Tailscale 주소)가 같은 처리를 씁니다. 휴대폰 입구는 remote가 문지기를 먼저 섭니다.
@@ -765,9 +807,41 @@ async function handler(req, res, remote = null) {
         return send(res, 200, { engines, ...s.view(Number(url.searchParams.get("after") ?? 0)) });
       }
       if (req.method === "POST" && url.pathname === "/api/agent/send") {
-        const { engine, text } = await body(req, 200000);
-        await s.send(engine === "cursor" ? "cursor" : "claude", text, await engineStatus());
+        const { engine, text, attachments } = await body(req, 200000);
+        await s.send(engine === "cursor" ? "cursor" : "claude", text, await engineStatus(), attachments);
         return send(res, 200, { ok: true });
+      }
+      // 그림·파일 붙이기: 내용을 그대로 보냄 (?name=파일이름). 휴대폰에서도 됩니다.
+      if (req.method === "POST" && url.pathname === "/api/agent/attach") {
+        const chunks = [];
+        let n = 0;
+        for await (const c of req) {
+          n += c.length;
+          if (n > 20 * 1024 * 1024) return send(res, 413, { error: "붙일 파일이 너무 큽니다 (20MB까지)." });
+          chunks.push(c);
+        }
+        return send(res, 200, s.attach({ buffer: Buffer.concat(chunks), name: url.searchParams.get("name") || "image.png" }));
+      }
+      // PC의 파일·폴더 경로로 붙이기 (데스크톱 앱에 끌어다 놓은 것). 폴더는 참고 폴더가 됩니다. PC 화면에서만.
+      if (req.method === "POST" && url.pathname === "/api/agent/attach-path") {
+        const { path: p } = await body(req);
+        if (typeof p !== "string" || !path.isAbsolute(p) || !existsSync(p)) return send(res, 400, { error: `없는 경로입니다: ${p}` });
+        if (statSync(p).isDirectory()) return send(res, 200, { ref: true, refs: s.setRef(p, true) });
+        return send(res, 200, s.attach({ from: p }));
+      }
+      if (req.method === "GET" && url.pathname === "/api/agent/attach-file") {
+        const f = s.attachPath(url.searchParams.get("name"));
+        if (!f) return send(res, 404, { error: "파일이 없습니다." });
+        const ext = path.extname(f).toLowerCase();
+        const type = { ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp", ".gif": "image/gif" }[ext] ?? "application/octet-stream";
+        res.writeHead(200, { "content-type": type, "content-length": statSync(f).size, "content-security-policy": "sandbox; default-src 'none'", "x-content-type-options": "nosniff", "cache-control": "private, max-age=3600" });
+        return createReadStream(f).pipe(res);
+      }
+      if (req.method === "POST" && url.pathname === "/api/agent/refs") {
+        const { dir, on } = await body(req);
+        // 휴대폰에서는 시스템 폴더·허브 데이터 폴더 같은 곳은 붙일 수 없습니다.
+        if (remote && on === true && pcFolderBlocked(String(dir ?? ""))) return send(res, 403, { error: "휴대폰에서는 이 폴더를 참고 폴더로 붙일 수 없습니다." });
+        return send(res, 200, { refs: s.setRef(dir, on === true) });
       }
       if (req.method === "POST" && url.pathname === "/api/agent/stop") {
         await s.stop();
@@ -807,6 +881,8 @@ async function handler(req, res, remote = null) {
       const { title, start } = await body(req);
       return send(res, 200, { path: await pickFolder({ title, start }) });
     }
+    // PC 폴더 둘러보기 (휴대폰에서 참고 폴더를 고를 때). 폴더 이름만 보여 주고 파일 내용은 주지 않습니다.
+    if (req.method === "GET" && url.pathname === "/api/fs/dirs") return send(res, 200, pcFolderList(url.searchParams.get("path") || ""));
     if (req.method === "GET" && url.pathname === "/api/presets") {
       const pick = (x) => ({ id: x.id, name: x.name, categories: x.categories ?? [] });
       return send(res, 200, { profiles: presets.profiles().map(pick), genres: presets.genres().map(pick), engines: presets.engines().map(pick) });
@@ -952,6 +1028,11 @@ async function handler(req, res, remote = null) {
     }
     return send(res, 404, { error: "없는 주소입니다." });
   } catch (e) {
+    // 응답을 이미 보내기 시작한 뒤의 오류는 허브가 꺼지지 않게 기록만 하고 끝냅니다.
+    if (res.headersSent) {
+      console.error(`요청 처리 중 오류 (${req.method} ${req.url?.split("?")[0]}): ${e.message}`);
+      return res.end();
+    }
     return send(res, 400, { error: e.message });
   }
 }

@@ -47,7 +47,7 @@ function renderWelcome(error) {
     msg.hidden = false;
   };
   const openFolder = async () => {
-    const picked = await browseFolder("열 프로젝트 폴더를 고르세요 (makerhub.json이 있는 폴더)", P.data.root);
+    const picked = await browseFolder("작업할 폴더를 고르세요. 새 폴더는 [새 폴더 만들기]로 만들 수 있습니다.", P.data.current?.dir ?? P.data.recent[0]?.dir ?? P.data.root);
     if (picked) openProjectDir(picked).catch(fail);
   };
   const recent = P.data.recent;
@@ -59,14 +59,15 @@ function renderWelcome(error) {
       h(
         "div",
         { class: "w-actions" },
-        h("button", { class: "w-btn", onclick: () => newProjectDialog() }, h("span", { class: "w-ic" }, "+"), h("span", {}, "새 프로젝트")),
-        h("button", { class: "w-btn", onclick: openFolder }, h("span", { class: "w-ic" }, "↗"), h("span", {}, "폴더 열기…")),
+        h("button", { class: "w-btn primary", onclick: openFolder }, h("span", { class: "w-ic" }, "↗"), h("span", {}, "폴더 열기…")),
       ),
+      h("p", { class: "w-hint" }, "작업할 폴더를 고르면 바로 열립니다. 새로 시작하려면 고르기 창에서 [새 폴더 만들기]를 누릅니다. 폴더에는 대화 기록(.makerhub/)만 생깁니다."),
+      h("button", { class: "link w-template", onclick: () => newProjectDialog() }, "게임 프로젝트 틀로 만들기 (기획 문서·에셋 폴더·프로필)"),
       msg,
       h(
         "section",
         { class: "w-recent" },
-        h("div", { class: "w-recent-head" }, "최근 프로젝트"),
+        h("div", { class: "w-recent-head" }, "최근 폴더"),
         recent.length
           ? h(
               "ul",
@@ -80,7 +81,7 @@ function renderWelcome(error) {
                 ),
               ),
             )
-          : h("p", { class: "w-empty" }, "아직 없습니다. 새 프로젝트를 만들거나 폴더를 엽니다."),
+          : h("p", { class: "w-empty" }, "아직 없습니다. 폴더를 열면 여기에 남습니다."),
       ),
       h("div", { class: "w-foot" }, h("button", { class: "link", onclick: () => openSetup() }, "AI 로그인 설정"), h("button", { class: "link", onclick: () => redoSetup() }, "처음 설정 다시 하기"), h("button", { class: "link", onclick: () => openPlugins() }, "플러그인 관리"), h("button", { class: "link", onclick: () => openPhone() }, "휴대폰 연결")),
     ),
@@ -253,6 +254,13 @@ function treeNodes(rel, depth) {
           class: `x-row${e.dir ? " dir" : ""}${X.selected === e.path ? " sel" : ""}${e.muted ? " muted" : ""}`,
           style: `padding-left:${8 + depth * 14}px`,
           title: e.path,
+          draggable: "true",
+          // 에이전트 창으로 끌어 놓으면 이 경로가 입력칸에 들어갑니다.
+          ondragstart: (ev) => {
+            ev.dataTransfer.setData("text/x-makerhub-path", e.path + (e.dir ? "/" : ""));
+            ev.dataTransfer.setData("text/plain", e.path);
+            ev.dataTransfer.effectAllowed = "copy";
+          },
           onclick: () => (e.dir ? xToggle(e.path) : xSelect(e.path)),
         },
         h("span", { class: "x-chev" }, e.dir ? (isOpen ? "▾" : "▸") : ""),
@@ -484,7 +492,7 @@ function renderWorkbench(cur) {
   const nameOf = (list, id) => list.find((x) => x.id === id)?.name ?? id;
   $("#tb-project").textContent = c.name;
   $("#tb-project").title = cur.dir;
-  $("#sb-left").textContent = c.kind === "plugin" ? `플러그인 작업 폴더   ${cur.dir}` : `${nameOf(P.presets.profiles, c.profile)} · ${nameOf(P.presets.genres, c.genre)} · ${nameOf(P.presets.engines, c.engine)}   ${cur.dir}`;
+  $("#sb-left").textContent = c.kind === "plugin" ? `플러그인 작업 폴더   ${cur.dir}` : c.kind === "folder" ? cur.dir : `${nameOf(P.presets.profiles, c.profile)} · ${nameOf(P.presets.genres, c.genre)} · ${nameOf(P.presets.engines, c.engine)}   ${cur.dir}`;
   (async () => {
     await xRefresh().catch(() => {});
     renderExplorer();
@@ -521,6 +529,8 @@ function emptyState() {
           h("button", { class: "link", onclick: () => openPlugins() }, "플러그인 관리 (검사)"),
           h("button", { class: "link", onclick: () => setActivity("tools") }, "도구 보기"),
         )
+      : c.kind === "folder"
+      ? h("div", { class: "empty-links" }, h("button", { class: "link", onclick: () => setActivity("tools") }, "도구 보기"))
       : h(
           "div",
           { class: "empty-links" },

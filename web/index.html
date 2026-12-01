@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>MakerHub</title>
   <link rel="stylesheet" href="vendor/xterm.css">
-  <link rel="stylesheet" href="app.css?v=28">
+  <link rel="stylesheet" href="app.css?v=30">
 </head>
 <body>
   <!-- 처음 화면: 프로젝트 목록 + 새 프로젝트 / 폴더 열기 -->
@@ -81,8 +81,10 @@
         <div id="ag-hint" class="ag-hint" hidden></div>
         <div id="ag-log" class="ag-log"></div>
         <div class="ag-compose">
+          <div id="ag-refs" class="ag-chips" hidden></div>
+          <div id="ag-attach" class="ag-chips" hidden></div>
           <textarea id="ag-input" rows="3" placeholder="프로젝트에 대해 물어보거나 시킵니다 (Enter 보내기, Shift+Enter 줄바꿈)"></textarea>
-          <div class="ag-compose-bar"><span id="ag-busy" class="ag-busy" hidden>답하는 중…</span><span class="grow"></span><button id="ag-send" class="primary">보내기</button></div>
+          <div class="ag-compose-bar"><span id="ag-busy" class="ag-busy" hidden>답하는 중…</span><span class="grow"></span><button id="ag-add-file" class="icon" title="그림·파일 붙이기 (끌어다 놓기, Ctrl+V도 됨)">📎</button><button id="ag-add-ref" class="icon" title="참고 폴더 추가 (에이전트가 그 폴더를 읽을 수 있게)">📁</button><button id="ag-send" class="primary">보내기</button></div>
         </div>
       </aside>
     </div>
@@ -93,9 +95,9 @@
   <script src="vendor/addon-fit.js"></script>
   <script src="vendor/qrcode.js"></script>
   <script src="m/toolform.js?v=2"></script>
-  <script src="app.js?v=12"></script>
-  <script src="project.js?v=12"></script>
-  <script src="agent.js?v=11"></script>
+  <script src="app.js?v=13"></script>
+  <script src="project.js?v=14"></script>
+  <script src="agent.js?v=14"></script>
   <script src="terminal.js?v=4"></script>
   <script src="setup.js?v=9"></script>
   <script src="phone.js?v=3"></script>

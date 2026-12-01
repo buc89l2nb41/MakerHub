@@ -4,7 +4,7 @@
 // - Cursor Agent: 승인 훅이 없어서 프로젝트 복사본(server/shadow.mjs)에서 일하게 하고, 끝난 뒤 바뀐 파일을 하나씩 승인받아 승인한 것만 프로젝트에 옮깁니다.
 // 대화마다 세션 ID와 최근 사건을 프로젝트의 .makerhub/agent/<대화 번호>.json에 남겨 이어서 대화합니다.
 import { spawn, execFile } from "node:child_process";
-import { existsSync, readdirSync, readFileSync, writeFileSync, mkdirSync, statSync, renameSync, rmSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, writeFileSync, mkdirSync, statSync, renameSync, rmSync, copyFileSync } from "node:fs";
 import path from "node:path";
 import { randomBytes, createHash } from "node:crypto";
 import { Shadow } from "./shadow.mjs";
@@ -108,7 +108,7 @@ export async function engineStatus(force = false) {
 
 const SYSTEM_PROMPT = [
   "당신은 MakerHub 안에서 게임 프로젝트 폴더 하나를 돕는 에이전트입니다. 사용자는 한국어를 씁니다. 쉬운 존댓말(~합니다)로 짧고 분명하게 답합니다.",
-  "프로젝트 폴더 구조: makerhub.json(설정), bible/(기획 문서: 한 줄 소개, 아트 방향, 캐릭터 등), assets/<분류>/<에셋>/v<번호>/ + asset.json(에셋과 출처), checklist.md(체크리스트), inbox/, exports/.",
+  "폴더에 makerhub.json이 있으면 MakerHub 게임 프로젝트이고, 구조는 makerhub.json(설정), bible/(기획 문서: 한 줄 소개, 아트 방향, 캐릭터 등), assets/<분류>/<에셋>/v<번호>/ + asset.json(에셋과 출처), checklist.md(체크리스트), inbox/, exports/입니다. 없으면 사용자가 연 보통 폴더이니 그 폴더의 원래 구조를 따릅니다.",
   "파일을 읽는 것은 바로 됩니다. 파일을 고치거나 새로 쓰려면 Edit/Write를 쓰고, 사람이 화면에서 승인해야 적용됩니다. 거절되면 이유를 묻거나 다른 방법을 제안합니다.",
   "명령 실행과 인터넷 접근은 할 수 없습니다. 명령이 필요하면 직접 실행하지 말고 ```powershell 코드 블록으로 제안합니다(이 PC는 Windows PowerShell입니다). 사용자는 블록의 [터미널에서 실행] 버튼으로 실행하고, 결과를 [에이전트에게] 버튼으로 다시 보내 줍니다. 한 블록에는 함께 실행할 명령만 넣습니다.",
   "제작 도구(플러그인)는 mcp__makerhub__plugin_list로 보고 mcp__makerhub__plugin_call로 씁니다. 부를 때마다 사람이 승인 카드로 허락합니다. 유료 도구는 부르기 전에 예상 비용과 입력을 말로 먼저 알리고, 승인한 입력 그대로만 실행됩니다. 결과 파일 경로는 Read로 열 수 있고, 작은 그림은 결과에 같이 옵니다.",
@@ -162,6 +162,9 @@ const CURSOR_RULES = {
   ].join("\n"),
   ".cursor/cli.json": JSON.stringify({ permissions: { allow: ["Mcp(makerhub:plugin_list)", "Mcp(makerhub:plugin_call)"], deny: ["Shell(*)"] } }, null, 2) + "\n",
 };
+
+const ATTACH_MAX = 20 * 1024 * 1024;
+const IMAGE_EXT = new Set([".png", ".jpg", ".jpeg", ".webp", ".gif"]);
 
 export class AgentSession {
   constructor(projectDir, hub) {
@@ -220,6 +223,7 @@ export class AgentSession {
     const v = JSON.parse(readFileSync(this.convFile(id), "utf8"));
     this.conv = { id, title: v.title ?? null, created: v.created ?? Date.now() };
     this.ids = { claude: null, cursor: null, ...(v.ids ?? {}) };
+    this.refs = Array.isArray(v.refs) ? v.refs.filter((d) => typeof d === "string") : [];
     this.engine = v.engine ?? this.engine;
     this.events = (v.events ?? []).filter((e) => e.kind !== "approval" || e.status !== "pending");
     this.seq = this.events.at(-1)?.seq ?? 0;
@@ -233,6 +237,7 @@ export class AgentSession {
     this.allowedPluginTools = new Set();
     this.conv = { id: AgentSession.newId(), title: null, created: Date.now() };
     this.ids = { claude: null, cursor: null };
+    this.refs = [];
     this.events = [];
     this.seq = 0;
     try {
@@ -246,7 +251,7 @@ export class AgentSession {
       mkdirSync(this.convDir, { recursive: true });
       writeFileSync(
         this.convFile(this.conv.id),
-        JSON.stringify({ id: this.conv.id, title: this.conv.title, created: this.conv.created, updated: Date.now(), engine: this.engine, ids: this.ids, events: this.events.slice(-400) }, null, 1),
+        JSON.stringify({ id: this.conv.id, title: this.conv.title, created: this.conv.created, updated: Date.now(), engine: this.engine, ids: this.ids, refs: this.refs ?? [], events: this.events.slice(-400) }, null, 1),
       );
     } catch {}
   }
@@ -296,6 +301,56 @@ export class AgentSession {
   }
 
   // Cursor가 일할 프로젝트 복사본 (허브 data 폴더 안, 프로젝트마다 하나)
+  get key() {
+    return `${path.basename(this.dir).replace(/[^\w.-]/g, "_")}-${createHash("sha1").update(path.resolve(this.dir).toLowerCase()).digest("hex").slice(0, 12)}`;
+  }
+
+  // 대화에 붙인 그림·파일은 허브 data 폴더에 둡니다 (프로젝트에는 쓰지 않음).
+  get attachDir() {
+    return path.join(this.hub.dataDir, "agent-attach", this.key);
+  }
+
+  // 그림·파일 붙이기: 내용(buffer)이나 PC의 파일 경로(from)로. 돌려주는 name으로 보낼 때 고릅니다.
+  attach({ buffer, from, name }) {
+    const base = String(name ?? (from ? path.basename(from) : "file")).replace(/[^\w.\-가-힣 ]/g, "_").slice(-80) || "file";
+    const ext = path.extname(base).toLowerCase();
+    const size = buffer ? buffer.length : statSync(from).size;
+    if (size > ATTACH_MAX) throw new Error(`붙일 파일이 너무 큽니다 (${Math.round(ATTACH_MAX / 1024 / 1024)}MB까지).`);
+    const file = `${Date.now().toString(36)}-${randomBytes(3).toString("hex")}-${base}`;
+    mkdirSync(this.attachDir, { recursive: true });
+    const dst = path.join(this.attachDir, file);
+    if (buffer) writeFileSync(dst, buffer);
+    else copyFileSync(from, dst);
+    return { name: file, label: base, size, image: IMAGE_EXT.has(ext) };
+  }
+
+  attachPath(name) {
+    const f = path.resolve(this.attachDir, String(name ?? ""));
+    if (!f.startsWith(path.resolve(this.attachDir) + path.sep) || !existsSync(f)) return null;
+    return f;
+  }
+
+  // 참고 폴더 (이 대화에서 에이전트가 읽을 수 있는 바깥 폴더)
+  setRef(dir, on) {
+    const abs = path.resolve(String(dir ?? ""));
+    if (on) {
+      if (!path.isAbsolute(String(dir ?? "")) || !existsSync(abs) || !statSync(abs).isDirectory()) throw new Error(`폴더가 없습니다: ${dir}`);
+      if (path.dirname(abs) === abs) throw new Error("드라이브 맨 위는 참고 폴더로 쓸 수 없습니다.");
+      if (abs.toLowerCase() === path.resolve(this.dir).toLowerCase()) throw new Error("지금 연 폴더입니다. 따로 붙이지 않아도 읽을 수 있습니다.");
+      this.refs = [...new Set([...(this.refs ?? []), abs])].slice(0, 8);
+    } else this.refs = (this.refs ?? []).filter((d) => d !== abs);
+    this.save();
+    return this.refs;
+  }
+
+  // Cursor는 고친 파일을 바로 쓰므로 참고 폴더는 읽기용 복사본으로 넘깁니다 (거기서 고쳐도 원본에는 안 감).
+  refCopy(dir) {
+    const key = createHash("sha1").update(dir.toLowerCase()).digest("hex").slice(0, 12);
+    const sh = new Shadow(dir, path.join(this.hub.dataDir, "cursor-refs", `${path.basename(dir).replace(/[^\w.-]/g, "_")}-${key}`), {});
+    sh.sync();
+    return sh.dir;
+  }
+
   get shadow() {
     if (!this._shadow) {
       const key = createHash("sha1").update(path.resolve(this.dir).toLowerCase()).digest("hex").slice(0, 12);
@@ -399,6 +454,7 @@ export class AgentSession {
       running: Boolean(this.child),
       events: this.events.filter((e) => e.seq > after),
       pending: [...this.approvals.keys()],
+      refs: this.refs ?? [],
     };
   }
 
@@ -473,7 +529,7 @@ export class AgentSession {
     return true;
   }
 
-  async send(engine, text, status) {
+  async send(engine, text, status, attachments = []) {
     if (this.child) throw new Error("에이전트가 답하는 중입니다.");
     if (this.approvals.size) throw new Error("승인을 기다리는 변경이 있습니다. 먼저 승인하거나 거절해 주세요.");
     text = String(text ?? "").trim();
@@ -482,9 +538,23 @@ export class AgentSession {
     const st = status[engine];
     if (!st?.available) throw new Error(`${engine === "claude" ? "Claude Code" : "Cursor Agent"}를 이 PC에서 찾지 못했습니다.`);
     if (!st.loggedIn) throw new Error(`${st.name}에 로그인이 필요합니다. 터미널에서 한 번 실행해 주세요: ${st.loginCommand}`);
+    const files = (Array.isArray(attachments) ? attachments : []).slice(0, 10).map((n) => ({ name: String(n), abs: this.attachPath(n) }));
+    if (files.some((f) => !f.abs)) throw new Error("붙인 파일을 찾지 못했습니다. 다시 붙여 주세요.");
+    const refs = (this.refs ?? []).filter((d) => existsSync(d));
+    let refShown = refs.map((d) => ({ dir: d, path: d }));
+    if (engine === "cursor") refShown = refs.map((d) => ({ dir: d, path: this.refCopy(d) }));
     this.engine = engine;
-    this.push({ kind: "user", engine, model: this.hub.model?.(engine) || null, text });
+    this.push({ kind: "user", engine, model: this.hub.model?.(engine) || null, text, files: files.map((f) => ({ name: f.name, label: f.name.replace(/^[a-z0-9]+-[0-9a-f]{6}-/, ""), image: IMAGE_EXT.has(path.extname(f.name).toLowerCase()) })) });
     let sendText = text;
+    const notes = [];
+    if (files.length) notes.push("사용자가 붙인 파일 (Read로 열어 보세요. 그림도 열 수 있습니다):", ...files.map((f) => `- ${f.abs}`));
+    if (refShown.length)
+      notes.push(
+        engine === "cursor" ? "참고 폴더 (읽기용 복사본입니다. 여기서 고쳐도 원본에는 반영되지 않으니 고치지 마세요):" : "참고 폴더 (읽어서 참고합니다. 고칠 일이 있으면 먼저 사용자에게 묻습니다):",
+        ...refShown.map((r) => (r.path === r.dir ? `- ${r.dir}` : `- ${r.path} (원본: ${r.dir})`)),
+      );
+    if (notes.length) sendText = `${text}\n\n[MakerHub 첨부]\n${notes.join("\n")}`;
+    this.lastExtraDirs = [...(files.length ? [this.attachDir] : []), ...refShown.map((r) => r.path)];
     if (engine === "cursor") {
       this.shadow.sync(); // 최신 프로젝트 상태로 복사본을 맞춥니다
       this.writeCursorMcp();
@@ -597,6 +667,7 @@ export class AgentSession {
     ];
     // 플러그인 결과 폴더도 읽을 수 있게 (plugin_call이 돌려준 파일 경로를 Read로 열도록)
     for (const d of this.hub.pluginOutputDirs?.() ?? []) args.push("--add-dir", d);
+    for (const d of this.lastExtraDirs ?? []) args.push("--add-dir", d);
     if (this.ids.claude) args.push("--resume", this.ids.claude);
     const model = this.hub.model?.("claude");
     if (model) args.push("--model", model);
@@ -633,6 +704,7 @@ export class AgentSession {
     const args = [c.index, "-p", "--output-format", "stream-json", "--trust", "--approve-mcps", "--sandbox", process.platform === "win32" ? "disabled" : "enabled", "--workspace", this.shadow.dir];
     // 플러그인 결과 폴더도 읽을 수 있게
     for (const d of this.hub.pluginOutputDirs?.() ?? []) args.push("--add-dir", d);
+    for (const d of this.lastExtraDirs ?? []) args.push("--add-dir", d);
     if (this.ids.cursor) args.push("--resume", this.ids.cursor);
     const model = this.hub.model?.("cursor");
     if (model) args.push("--model", model);

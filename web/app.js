@@ -287,7 +287,7 @@ function renderMcpTools(c, t) {
 
 // 작업 결과를 프로젝트로: 프로젝트의 "도구 결과 가져오기" 화면을 엽니다.
 function importFromJob() {
-  if (!P.data?.current || P.data.current.config?.kind === "plugin") return alert("먼저 게임 프로젝트를 열어 주세요. 열린 프로젝트의 [에셋 목록 · 도구 결과 가져오기]에서 방금 결과를 고를 수 있습니다.");
+  if (!P.data?.current || ["plugin", "folder"].includes(P.data.current.config?.kind)) return alert("에셋으로 가져오기는 '게임 프로젝트 틀로 만들기'로 만든 프로젝트에서 됩니다. 결과 파일은 위 목록에서 눌러 내려받을 수 있습니다.");
   setActivity("explorer");
   X.selected = null;
   X.overview = true;

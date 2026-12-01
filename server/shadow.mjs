@@ -5,6 +5,8 @@ import path from "node:path";
 import { execFileSync } from "node:child_process";
 
 const SKIP_DIRS = new Set([".git", "node_modules", ".makerhub", ".venv", "__pycache__", ".godot", ".import"]);
+const MAX_FILES = 20000; // 이보다 파일이 많은 폴더는 복사하지 않습니다 (Cursor 작업용 복사본이 너무 커지지 않게)
+const MAX_TOTAL = 3 * 1024 * 1024 * 1024;
 const MAX_FILE = 30 * 1024 * 1024; // 이보다 큰 파일은 복사하지 않습니다 (Cursor가 고칠 일이 없는 큰 그림·영상)
 // 허브가 복사본에만 넣는 파일 (Cursor 규칙). 변경 목록에서 뺍니다.
 export const MANAGED = new Set([".cursor/rules/makerhub.mdc", ".cursor/cli.json", ".cursor/hooks.json", ".cursor/makerhub-deny.mjs", ".cursor/mcp.json"]);
@@ -53,9 +55,13 @@ export class Shadow {
     }
     const seen = new Set();
     const next = new Map();
+    let total = 0;
     walk(this.project, (r, abs) => {
       const st = statSync(abs);
       if (st.size > MAX_FILE) return;
+      total += st.size;
+      if (seen.size >= MAX_FILES || total > MAX_TOTAL)
+        throw new Error(`폴더가 너무 커서 Cursor 작업용 복사본을 만들지 않습니다 (파일 ${MAX_FILES.toLocaleString()}개 또는 3GB까지). 더 작은 폴더를 열거나 Claude Code를 써 주세요.`);
       seen.add(r);
       const dst = path.join(this.dir, r);
       const prev = this.base.get(r);
