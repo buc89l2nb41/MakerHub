@@ -893,6 +893,8 @@ async function handler(req, res, remote = null) {
       if (mj[2] === "jobs" && !mj[3] && req.method === "GET") return send(res, 200, { jobs: jobRunner.list(t.m.id).slice(0, 20).map((j) => jobRunner.view(j, t.m)) });
       if (mj[2] === "jobs" && mj[3]) {
         const job = jobRunner.get(mj[3]);
+        // 허브를 다시 켜면 작업 목록(메모리)은 비지만 결과 폴더는 남아 있으니, 지난 대화의 그림은 폴더에서 바로 내보냅니다.
+        if (!job && mj[4] === "file" && req.method === "GET") return jobRunner.serveFile(res, { id: mj[3] }, t.m, url.searchParams.get("name"));
         if (!job || job.plugin !== t.m.id) return send(res, 404, { error: "그런 작업이 없습니다." });
         if (!mj[4] && req.method === "GET") return send(res, 200, jobRunner.view(job, t.m));
         if (mj[4] === "cancel" && req.method === "POST") {
