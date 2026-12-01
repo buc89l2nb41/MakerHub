@@ -138,11 +138,13 @@ async function openProject(dir) {
 function showTab(tab) {
   M.tab = tab;
   clearTimeout(M.timer);
+  if (tab !== "term" && typeof mtermStop === "function") mtermStop();
   $("#m-tabs").hidden = false;
   for (const b of document.querySelectorAll(".m-tabs button")) b.classList.toggle("on", b.dataset.tab === tab);
   title(M.cur?.config?.name ?? "프로젝트", true);
   if (tab === "agent") renderAgent();
   else if (tab === "files") renderFiles();
+  else if (tab === "term") renderTerm();
   else renderTools();
 }
 for (const b of document.querySelectorAll(".m-tabs button")) b.onclick = () => showTab(b.dataset.tab);
@@ -156,7 +158,7 @@ function renderAgent() {
   const box = h("textarea", { rows: 1, placeholder: "메시지 입력" });
   box.value = M.draft;
   box.addEventListener("input", () => (M.draft = box.value));
-  // 참고 폴더: PC 폴더를 둘러보고 골라 이 대화에서 에이전트가 읽게 합니다.
+  // 참고 폴더: PC 폴더를 둘러보고 골라 다음에 보내는 메시지 하나에 붙입니다.
   const refsRow = h("div", { class: "ag-chips" });
   const drawRefs = () =>
     put(
@@ -207,6 +209,7 @@ function renderAgent() {
   };
   const photo = h("button", { title: "사진 붙이기", onclick: () => picker.click() }, "📎");
   const newBtn = h("button", {}, "새 대화");
+  const setBtn = h("button", { title: "에이전트 설정 (파일 자동 승인)", onclick: () => renderAgentSettings() }, "설정");
   const model = h("select", { class: "m-model" });
   const convSel = h("select", { class: "m-model" });
   convSel.onchange = async () => {
@@ -240,27 +243,94 @@ function renderAgent() {
       return pollAgent();
     }
     const text = box.value.trim();
-    if (!text) return;
+    if (!text || agentEls.sending) return;
+    // 보내는 동안 친 글이 지워지지 않게, 입력칸은 보내기 전에 비웁니다.
+    agentEls.sending = true;
+    box.value = "";
+    M.draft = "";
     try {
       await post("/api/agent/send", { engine: M.engine, text, attachments: attach.map((x) => x.name) });
-      box.value = "";
-      M.draft = "";
       attach = [];
       drawChips();
+      M.refs = [];
+      drawRefs();
       pollAgent();
+      log.scrollTop = log.scrollHeight;
     } catch (e) {
+      box.value = box.value.trim() ? `${text}\n${box.value}` : text;
+      M.draft = box.value;
       log.append(h("div", { class: "ag-note bad" }, e.message));
+    } finally {
+      agentEls.sending = false;
     }
   };
   box.addEventListener("input", () => {
     box.style.height = "auto";
     box.style.height = Math.min(140, box.scrollHeight) + "px";
   });
-  agentEls = { sel, model, convSel, conv: null, log, box, send, cur: null, items: new Map(), running: false, drawRefs };
-  put(main, h("div", { class: "ag" }, h("div", { class: "ag-top" }, convSel, newBtn), h("div", { class: "ag-top" }, sel, model), log, refsRow, chips, h("div", { class: "ag-compose" }, photo, folderBtn, picker, box, send)));
+  const working = h("div", { class: "ag-working", hidden: true }, h("span", { class: "ag-spin" }), h("b", {}, "작업 중"), h("span", { class: "ag-working-time" }), h("span", { class: "ag-working-last" }));
+  clearInterval(agentEls?.tick);
+  agentEls = { sel, model, convSel, conv: null, log, box, send, cur: null, items: new Map(), running: false, drawRefs, working, steps: null, turnStart: null, lastStep: "" };
+  put(main, h("div", { class: "ag" }, h("div", { class: "ag-top" }, convSel, newBtn, setBtn), h("div", { class: "ag-top" }, sel, model), log, working, refsRow, chips, h("div", { class: "ag-compose" }, photo, folderBtn, picker, box, send)));
   drawRefs();
+  log.addEventListener("scroll", () => log.scrollTop < 80 && loadOlderPhone());
   loadPhoneConvs(convSel);
   pollAgent(true);
+}
+
+// 에이전트 명령이 실행된 터미널 탭을 엽니다.
+function phoneTermButton(tab) {
+  return h("button", { class: "link", onclick: () => ((MT.tab = tab), showTab("term")) }, "터미널 보기");
+}
+
+// 위로 올리면 더 오래된 대화를 불러옵니다 (처음에는 최근 것만).
+const M_PAGE = 120;
+async function loadOlderPhone() {
+  const A = agentEls;
+  if (!A || A.loadingOlder || !A.hasMore || !A.firstSeq) return;
+  A.loadingOlder = true;
+  const note = h("div", { class: "ag-note" }, "이전 대화를 불러오는 중…");
+  A.log.prepend(note);
+  try {
+    const r = await api(`/api/agent/older?before=${A.firstSeq}&limit=${M_PAGE}`);
+    if (agentEls !== A) return;
+    const keep = { log: A.log, cur: A.cur, steps: A.steps, turnStart: A.turnStart, lastStep: A.lastStep };
+    const box = h("div");
+    A.log = box;
+    A.cur = null;
+    A.steps = null;
+    const ids = [];
+    try {
+      for (const ev of r.events) {
+        addEvent(ev);
+        if (ev.kind === "approval") ids.push(ev.id);
+      }
+      closeSteps();
+    } finally {
+      Object.assign(A, keep);
+    }
+    // 이미 끝난 승인 요청은 단추를 치웁니다.
+    for (const id of ids) {
+      const it = A.items.get(id);
+      if (!it || A.pending?.has(id) || !it.status) continue;
+      it.row?.querySelectorAll("button").forEach((b) => b.remove());
+      it.keep?.remove();
+      if (!it.status.textContent) it.status.textContent = "끝난 요청";
+    }
+    note.remove();
+    const oldH = A.log.scrollHeight;
+    const oldTop = A.log.scrollTop;
+    A.log.prepend(...box.childNodes);
+    A.log.scrollTop = oldTop + (A.log.scrollHeight - oldH);
+    A.hasMore = r.hasMore === true;
+    A.firstSeq = r.events[0]?.seq ?? A.firstSeq;
+  } catch (e) {
+    note.textContent = `이전 대화를 불러오지 못했습니다: ${e.message}`;
+    setTimeout(() => note.remove(), 3000);
+    return;
+  } finally {
+    A.loadingOlder = false;
+  }
 }
 
 function rich(el, text) {
@@ -268,13 +338,13 @@ function rich(el, text) {
   put(
     el,
     parts.map((part, i) => {
-      if (i % 2) return h("code", { class: "ag-code" }, part.replace(/\n$/, ""));
+      if (i % 2) return h("code", { class: "ag-code" }, ...mLocalLinks(part.replace(/\n$/, "")));
       const span = h("span", {});
       for (const seg of part.split(/(`[^`\n]+`|\*\*[^*\n]+\*\*)/)) {
         if (!seg) continue;
-        if (seg.startsWith("`") && seg.endsWith("`")) span.append(h("code", {}, seg.slice(1, -1)));
-        else if (seg.startsWith("**") && seg.endsWith("**")) span.append(h("b", {}, seg.slice(2, -2)));
-        else span.append(seg);
+        if (seg.startsWith("`") && seg.endsWith("`")) span.append(h("code", {}, ...mLocalLinks(seg.slice(1, -1))));
+        else if (seg.startsWith("**") && seg.endsWith("**")) span.append(h("b", {}, ...mLocalLinks(seg.slice(2, -2))));
+        else span.append(...mLocalLinks(seg));
       }
       return span;
     }),
@@ -287,9 +357,52 @@ function relPath(p) {
   return root && n.toLowerCase().startsWith(root + "/") ? n.slice(root.length + 1) : n;
 }
 
+const STEP_LABEL = { mcp__makerhub__terminal_run: "명령 실행", mcp__makerhub__terminal_read: "터미널 출력 보기", mcp__makerhub__plugin_call: "플러그인 실행", mcp__makerhub__plugin_list: "플러그인 목록", Read: "읽음", read: "읽음", Glob: "파일 찾기", glob: "파일 찾기", Grep: "내용 찾기", grep: "내용 찾기", LS: "목록", ls: "목록", Edit: "고치기", MultiEdit: "여러 곳 고치기", Write: "쓰기" };
+const fmtSec = (s) => (s < 60 ? `${s}초` : `${Math.floor(s / 60)}분 ${s % 60}초`);
+
+// 작업 과정은 한 묶음으로 모아 접었다 폈다 합니다. 작업하는 동안 펼치고, 답 글이 나오거나 끝나면 접습니다.
+function addStep(node, label) {
+  const A = agentEls;
+  if (!A.steps?.el.isConnected) {
+    const t = h("span", { class: "ag-steps-title" });
+    const last = h("span", { class: "ag-steps-last" });
+    const body = h("div", { class: "ag-steps-body" });
+    const el = h("details", { class: "ag-steps" }, h("summary", { onclick: () => (el.dataset.user = "1") }, t, last), body);
+    el.open = true;
+    A.log.append(el);
+    A.steps = { el, body, t, last, n: 0 };
+  }
+  const g = A.steps;
+  g.body.append(node);
+  g.n++;
+  g.t.textContent = `작업 과정 · ${g.n}단계`;
+  g.last.textContent = label;
+  g.body.scrollTop = g.body.scrollHeight;
+}
+function closeSteps() {
+  const A = agentEls;
+  if (A.steps?.el.isConnected && !A.steps.el.dataset.user) A.steps.el.open = false;
+  A.steps = null;
+}
+function drawWorking() {
+  const A = agentEls;
+  if (!A?.working?.isConnected) return clearInterval(A?.tick);
+  A.working.hidden = !A.running;
+  if (A.running) {
+    A.working.children[2].textContent = A.turnStart ? fmtSec(Math.max(0, Math.round((Date.now() - A.turnStart) / 1000))) : "";
+    A.working.children[3].textContent = A.lastStep ?? "";
+    if (!A.tick) A.tick = setInterval(drawWorking, 1000);
+  } else {
+    clearInterval(A.tick);
+    A.tick = null;
+  }
+}
+
 function addEvent(ev) {
   const A = agentEls;
   if (ev.kind === "text") {
+    closeSteps();
+    A.lastStep = "답을 쓰는 중";
     if (!A.cur) {
       A.cur = { el: h("div", { class: "ag-ai" }), text: "" };
       A.log.append(A.cur.el);
@@ -300,10 +413,42 @@ function addEvent(ev) {
   }
   if (ev.kind === "turn") return;
   A.cur = null;
-  if (ev.kind === "user") A.log.append(h("div", { class: "ag-user" }, ev.text, ...(ev.files ?? []).filter((f) => f.image).map((f) => h("img", { src: `/api/agent/attach-file?name=${encodeURIComponent(f.name)}`, alt: f.label, class: "ag-thumb" }))));
-  else if (ev.kind === "tool") A.log.append(h("div", { class: "ag-tool" }, `${ev.name} ${relPath(ev.detail)}`));
-  else if (ev.kind === "tool-error" || ev.kind === "error") A.log.append(h("div", { class: "ag-note bad" }, ev.text));
+  if (!["turn", "tool", "tool-error", "approval-result", "auto"].includes(ev.kind)) closeSteps(); // 승인 카드·알림이 끼면 다음 과정은 새 묶음으로
+  if (ev.kind === "user") {
+    closeSteps();
+    A.turnStart = ev.t;
+    A.lastStep = "시작하는 중";
+  }
+  if (ev.kind === "user") A.log.append(h("div", { class: "ag-user" }, ev.text, ...(ev.refs ?? []).map((d) => h("div", { class: "ag-ref-line" }, "📁 " + (d.split(/[\\/]/).filter(Boolean).pop() ?? d))), ...(ev.files ?? []).filter((f) => f.image).map((f) => h("img", { src: `/api/agent/attach-file?name=${encodeURIComponent(f.name)}`, alt: f.label, class: "ag-thumb" }))));
+  else if (ev.kind === "tool") {
+    const label = `${STEP_LABEL[ev.name] ?? ev.name} ${relPath(ev.detail)}`.trim();
+    A.lastStep = label;
+    addStep(h("div", { class: "ag-tool" }, label), label);
+  } else if (ev.kind === "auto") {
+    const label = `자동 승인 · ${{ Write: "쓰기", Delete: "지우기", Edit: "고치기" }[ev.tool] ?? "고치기"} ${relPath(ev.file)}${ev.kept ? " (보관함에 둠)" : ""}`;
+    A.lastStep = label;
+    addStep(h("div", { class: "ag-tool auto" }, label), label);
+  } else if (ev.kind === "tool-error") addStep(h("div", { class: "ag-tool bad" }, ev.text), ev.text);
+  else if (ev.kind === "done") {
+    closeSteps();
+    const sec = A.turnStart ? Math.max(0, Math.round((ev.t - A.turnStart) / 1000)) : null;
+    const word = { ok: "✓ 답장 완료", stopped: "■ 멈춤", error: "✕ 오류로 끝남" }[ev.result] ?? "✓ 끝";
+    A.log.append(h("div", { class: `ag-done ${ev.result ?? "ok"}` }, h("span", {}, word + (sec !== null ? ` · ${fmtSec(sec)}` : ""))));
+    A.turnStart = null;
+  } else if (ev.kind === "error") A.log.append(h("div", { class: "ag-note bad" }, ev.text));
   else if (ev.kind === "info") A.log.append(h("div", { class: "ag-note" }, ev.text));
+  else if (ev.kind === "term") A.log.append(h("div", { class: "ag-note ag-term" }, `${ev.label}에서 실행: `, h("code", {}, ev.command), " ", phoneTermButton(ev.tab)));
+  else if (ev.kind === "term-end")
+    A.log.append(
+      h(
+        "div",
+        { class: `ag-note ag-term${ev.state === "failed" ? " bad" : ""}` },
+        `${ev.label} · ${{ ok: "명령 끝 · 성공", failed: "명령 끝 · 실패", running: "명령이 계속 실행 중" }[ev.state] ?? "명령 끝"}`,
+        ...(ev.urls ?? []).flatMap((u) => [" ", ...mLocalLinks(u)]),
+        " ",
+        phoneTermButton(ev.tab),
+      ),
+    );
   else if (ev.kind === "plugin-result") {
     const url = (name) => `/api/tools/${ev.plugin}/jobs/${ev.job}/file?name=${encodeURIComponent(name)}`;
     const imgs = (ev.files ?? []).filter((f) => f.type?.startsWith("image/")).slice(0, 4);
@@ -314,6 +459,8 @@ function addEvent(ev) {
     const plug = ev.tool === "mcp__makerhub__plugin_call" ? ev.plugin ?? {} : null;
     const prev = [];
     if (plug) prev.push(h("p", { class: "msg" }, plug.paid ? `유료 · ${plug.costHint?.note ?? "예상 비용 정보 없음"}` : "무료 도구입니다."), h("pre", { class: "ag-code" }, JSON.stringify(inp.arguments ?? {}, null, 2).slice(0, 1500)));
+    const cmd = ev.tool === "terminal_run";
+    if (cmd) prev.push(h("pre", { class: "ag-code ag-cmd" }, String(inp.command ?? "")), h("p", { class: "msg" }, "에이전트 터미널 탭에서 실행됩니다. [터미널] 탭에서 보고 멈출 수 있습니다."));
     if (ev.tool === "Write") prev.push(h("pre", { class: "ag-diff add" }, String(inp.content ?? "").slice(0, 3000)));
     else if (ev.tool === "Edit" || ev.tool === "MultiEdit")
       for (const e of (ev.tool === "MultiEdit" ? inp.edits ?? [] : [inp]).slice(0, 4))
@@ -321,7 +468,7 @@ function addEvent(ev) {
     else if (ev.tool === "Delete") prev.push(h("pre", { class: "ag-diff del" }, String(inp.content ?? "").slice(0, 1500) || "(빈 파일)"));
     else if (ev.tool === "Binary") prev.push(h("p", { class: "msg" }, inp.note ?? "글이 아닌 파일입니다."));
     const status = h("span", { class: "ag-status" });
-    const yes = h("button", { class: "primary" }, plug?.paid ? "승인하고 실행" : "승인");
+    const yes = h("button", { class: "primary" }, plug?.paid || cmd ? "승인하고 실행" : "승인");
     const no = h("button", {}, "거절");
     const keep = plug && !plug.paid ? h("button", {}, "이 대화에서 계속 허락") : null;
     const decide = async (allow, remember = false) => {
@@ -338,8 +485,8 @@ function addEvent(ev) {
     no.onclick = () => decide(false);
     if (keep) keep.onclick = () => decide(true, true);
     const row = h("div", { class: "row" }, yes, no);
-    A.items.set(ev.id, { row, status });
-    A.log.append(h("div", { class: "ag-ap" }, h("b", {}, plug?.paid ? "유료 · 승인 필요" : "승인 필요"), h("span", {}, plug ? `${plug.pluginName} · ${plug.toolTitle}을(를) 실행하려고 합니다` : file ? `${file} 파일을 ${ev.tool === "Write" || (ev.tool === "Binary" && ev.op === "add") ? "새로 쓰려고" : ev.tool === "Delete" ? "지우려고" : "고치려고"} 합니다` : `${ev.tool} 사용`), ...prev, row, keep, status));
+    A.items.set(ev.id, { row, status, keep });
+    A.log.append(h("div", { class: "ag-ap" }, h("b", {}, plug?.paid ? "유료 · 승인 필요" : "승인 필요"), h("span", {}, cmd ? "터미널에서 명령을 실행하려고 합니다" : plug ? `${plug.pluginName} · ${plug.toolTitle}을(를) 실행하려고 합니다` : file ? `${file} 파일을 ${ev.tool === "Write" || (ev.tool === "Binary" && ev.op === "add") ? "새로 쓰려고" : ev.tool === "Delete" ? "지우려고" : "고치려고"} 합니다` : `${ev.tool} 사용`), ...prev, row, keep, status));
     navigator.vibrate?.(80);
   } else if (ev.kind === "approval-result") {
     const it = A.items.get(ev.id);
@@ -355,7 +502,7 @@ async function pollAgent(fresh = false) {
   clearTimeout(M.timer);
   if (M.view !== "project" || M.tab !== "agent" || !agentEls) return;
   try {
-    const s = await api(`/api/agent/state?after=${M.after}${fresh ? "&fresh=1" : ""}`);
+    const s = await api(`/api/agent/state?after=${M.after}&limit=${M_PAGE}${fresh ? "&fresh=1" : ""}`);
     setNet(true);
     const A = agentEls;
     // PC나 다른 곳에서 대화를 바꿨으면 다시 그립니다.
@@ -367,18 +514,26 @@ async function pollAgent(fresh = false) {
       A.sel.value = M.engine;
       loadPhoneModels(A.model);
     }
-    const nearBottom = main.scrollTop + main.clientHeight >= main.scrollHeight - 120;
+    const L = A.log;
+    const nearBottom = L.scrollTop + L.clientHeight >= L.scrollHeight - 120;
+    if (M.after === 0) {
+      A.hasMore = s.hasMore === true;
+      A.firstSeq = s.events[0]?.seq ?? null;
+    }
+    A.pending = new Set(s.pending ?? []);
     for (const ev of s.events) {
       if (ev.seq <= M.after) continue; // 동시에 두 번 읽었을 때 같은 사건을 두 번 그리지 않게
       addEvent(ev);
       M.after = ev.seq;
     }
-    if (s.events.length && nearBottom) main.scrollTop = main.scrollHeight;
+    if (s.events.length && nearBottom) L.scrollTop = L.scrollHeight;
+    if (A.hasMore && L.scrollHeight <= L.clientHeight + 80) loadOlderPhone();
     if (JSON.stringify(s.refs ?? []) !== JSON.stringify(M.refs)) {
       M.refs = s.refs ?? [];
       A.drawRefs?.();
     }
     A.running = s.running;
+    drawWorking();
     A.send.textContent = s.running ? "멈추기" : "보내기";
     A.send.className = s.running ? "" : "primary";
     M.timer = setTimeout(pollAgent, s.running || s.pending?.length ? 700 : 2500);
@@ -410,7 +565,8 @@ async function renderFiles() {
       else if (meta.kind === "video") view = h("video", { src: fileUrl(M.file), controls: true, playsinline: true });
       else if (meta.kind === "audio") view = h("audio", { src: fileUrl(M.file), controls: true });
       else view = h("p", { class: "msg" }, "휴대폰에서 미리 볼 수 없는 파일입니다.");
-      put(main, crumbs, h("div", { class: "m-file-bar" }, h("button", { onclick: () => toAgent(M.file) }, "에이전트에게 보내기")), view);
+      const asPage = /\.html?$/i.test(M.file) ? h("button", { onclick: () => openOnPhone(post("/api/preview/html", { file: M.file }).then((r) => r.url)) }, "화면으로 보기") : null;
+      put(main, crumbs, h("div", { class: "m-file-bar" }, asPage, h("button", { onclick: () => toAgent(M.file) }, "에이전트에게 보내기")), view);
     } catch (e) {
       handleErr(e);
     }
@@ -478,13 +634,40 @@ async function pickPcFolder(p) {
     put(
       main,
       h("div", { class: "m-head" }, "참고 폴더 고르기"),
-      h("p", { class: "msg" }, d.path ? d.path : "PC의 폴더를 골라 이 대화에서 에이전트가 읽을 수 있게 합니다. 시스템 폴더와 MakerHub 폴더는 고를 수 없습니다."),
+      h("p", { class: "msg" }, d.path ? d.path : "PC의 폴더를 골라 다음에 보내는 메시지에 참고로 붙입니다. 시스템 폴더와 MakerHub 폴더는 고를 수 없습니다."),
       h("div", { class: "row" }, back, use),
       d.dirs.length ? h("div", { class: "m-list" }, d.dirs.map((x) => h("button", { class: "m-item", onclick: () => pickPcFolder(x.path) }, h("span", { class: "t" }, h("b", {}, `📁 ${x.name}`))))) : h("p", { class: "msg" }, "안에 폴더가 없습니다."),
     );
   } catch (e) {
     put(main, h("p", { class: "msg bad" }, e.message), h("button", { onclick: () => renderAgent() }, "돌아가기"));
   }
+}
+
+// 에이전트 설정: 파일 자동 승인 (이 프로젝트)
+async function renderAgentSettings() {
+  clearTimeout(M.timer);
+  const box = h("input", { type: "checkbox" });
+  const msg = h("p", { class: "msg" });
+  try {
+    box.checked = (await api("/api/agent/state?after=999999999")).autoWrite === true;
+  } catch {}
+  box.addEventListener("change", async () => {
+    try {
+      box.checked = (await post("/api/agent/auto-write", { on: box.checked })).autoWrite;
+      msg.textContent = box.checked ? "켰습니다. 이 프로젝트에서는 파일을 바꿀 때 묻지 않습니다." : "껐습니다. 파일을 바꿀 때마다 묻습니다.";
+    } catch (e) {
+      box.checked = !box.checked;
+      msg.textContent = e.message;
+    }
+  });
+  put(
+    main,
+    h("div", { class: "m-head" }, "에이전트 설정"),
+    h("label", { class: "m-set-row" }, box, h("b", {}, "파일 자동 승인")),
+    h("p", { class: "msg" }, `${M.cur?.config?.name ?? "이 프로젝트"} 폴더 안에서 파일을 만들고, 고치고, 지울 때 묻지 않고 바로 적용합니다. 지운 파일은 PC의 MakerHub 보관함에 먼저 복사해 둡니다. 프로젝트 바깥 폴더, .makerhub·.git, 플러그인 실행은 계속 묻습니다.`),
+    msg,
+    h("div", { class: "row" }, h("button", { class: "primary", onclick: () => renderAgent() }, "돌아가기")),
+  );
 }
 
 // ---------- 도구 ----------

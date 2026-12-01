@@ -3,7 +3,8 @@
 // - 2차 잠금: PC에서 체크한 Tailscale 기기만 들어옵니다. 요청이 온 Tailscale 주소로 기기를 알아봅니다.
 //   QR(5분, 한 번만)로 열면 그 QR을 연 기기가 자동으로 체크됩니다. 체크만 대신해 줄 뿐 쿠키는 쓰지 않습니다.
 //   Tailscale 주소는 기기마다 암호 열쇠로 묶여 있어 다른 기기가 흉내 낼 수 없으므로 쿠키나 QR이 필요 없습니다.
-// - 휴대폰 입구에서는 정해 둔 기능만 됩니다. 터미널, 폴더 고르기 창, 로그인 창, 도구 붙이기, 이 설정 자체는 막습니다.
+// - 휴대폰 입구에서는 정해 둔 기능만 됩니다. 폴더 고르기 창, 로그인 창, 도구 붙이기, 이 설정 자체는 막습니다.
+//   터미널(PowerShell)은 사용자가 고른 대로 휴대폰에서도 보고 칠 수 있습니다 (허락한 기기만).
 import http from "node:http";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { readFileSync, writeFileSync, existsSync } from "node:fs";
@@ -28,15 +29,20 @@ const ALLOW = [
   ["GET", /^\/api\/tools\/[a-z0-9-]+\/jobs(\/hub-[0-9]{14}-[0-9a-f]{4}(\/file)?)?$/],
   ["POST", /^\/api\/tools\/[a-z0-9-]+\/jobs\/hub-[0-9]{14}-[0-9a-f]{4}\/cancel$/],
   ["GET", /^\/api\/agent\/state$/],
+  ["GET", /^\/api\/agent\/older$/],
   ["GET", /^\/api\/agent\/models$/],
   ["POST", /^\/api\/agent\/model$/],
   ["GET", /^\/api\/agent\/sessions$/],
   ["POST", /^\/api\/agent\/switch$/],
-  ["POST", /^\/api\/agent\/(send|stop|new|decide)$/],
+  ["POST", /^\/api\/agent\/(send|stop|new|decide|auto-write)$/],
   ["POST", /^\/api\/agent\/attach$/], // 휴대폰 사진 붙이기 (경로로 붙이기·참고 폴더는 PC에서만)
   ["GET", /^\/api\/agent\/attach-file$/],
   ["POST", /^\/api\/agent\/refs$/], // 참고 폴더 (시스템 폴더 등은 허브가 막음)
   ["GET", /^\/api\/fs\/dirs$/], // PC 폴더 이름 둘러보기 (파일 내용은 안 줌)
+  ["GET", /^\/api\/preview\/urls$/], // 터미널에 나온 주소 (화면은 따로 연 미리보기 통로로)
+  ["POST", /^\/api\/preview\/html$/], // HTML 파일을 화면으로 보기
+  ["GET", /^\/api\/pty\/(info|tabs|stream)$/], // 터미널 보기
+  ["POST", /^\/api\/pty\/(new|close|input|resize|restart)$/], // 터미널 치기
 ];
 
 const plainIp = (a) => String(a ?? "").replace(/^::ffff:/, "");
@@ -55,6 +61,51 @@ export class RemoteAccess {
     this.allowed = this.loadAllowed(); // [{ id, name, os, added, lastSeen }]
     this.pair = null; // { hash, expires } QR 번호
     this.fails = []; // 틀린 QR 번호 시각
+    // 미리보기 통로: 같은 Tailscale 주소의 다음 포트. 게임 코드가 허브 화면과 다른 주소(origin)에서 돌게 해서
+    // 허브의 승인·설정 API를 부를 수 없게 합니다. { http(req, res), upgrade(req, socket, head) }는 index.mjs가 넣습니다.
+    this.preview = null;
+    this.previewServer = null;
+    this.previewPort = null;
+  }
+
+  // 허락한 기기인지 (미리보기 통로용)
+  async allowedPeer(req) {
+    const peer = await this.peerFor(plainIp(req.socket.remoteAddress));
+    return peer && this.allowed.some((a) => a.id === peer.id) ? peer : null;
+  }
+
+  async startPreview(ip, name, port) {
+    if (!this.preview) return;
+    const hosts = [`${ip}:${port}`, ...(name ? [`${name}:${port}`] : [])];
+    const okHost = (req) => hosts.includes(String(req.headers.host ?? ""));
+    const srv = http.createServer(async (req, res) => {
+      try {
+        if (!okHost(req)) return res.writeHead(403, { "content-type": "text/plain; charset=utf-8" }).end("허용되지 않은 주소입니다.");
+        if (!(await this.allowedPeer(req))) return res.writeHead(401, { "content-type": "text/plain; charset=utf-8" }).end("허락되지 않은 기기입니다. PC의 MakerHub [휴대폰] 창에서 이 기기를 체크해 주세요.");
+        this.preview.http(req, res);
+      } catch (e) {
+        if (!res.headersSent) res.writeHead(500, { "content-type": "text/plain; charset=utf-8" });
+        res.end(String(e.message));
+      }
+    });
+    srv.on("upgrade", async (req, socket, head) => {
+      try {
+        if (!okHost(req) || !(await this.allowedPeer(req))) return socket.destroy();
+        this.preview.upgrade(req, socket, head);
+      } catch {
+        socket.destroy();
+      }
+    });
+    try {
+      await new Promise((resolve, reject) => {
+        srv.once("error", reject);
+        srv.listen(port, ip, resolve);
+      });
+      this.previewServer = srv;
+      this.previewPort = port;
+    } catch (e) {
+      this.previewError = `미리보기 통로(${port})를 열지 못했습니다: ${e.message}`;
+    }
   }
 
   get conf() {
@@ -137,12 +188,20 @@ export class RemoteAccess {
     server.on("error", (e) => (this.error = e.message));
     this.server = server;
     this.bind = { ip, name, port };
+    await this.startPreview(ip, name, Number(process.env.MAKERHUB_REMOTE_PREVIEW_PORT) || port + 1);
   }
 
   async stop() {
     const s = this.server;
     this.server = null;
     this.bind = null;
+    const ps = this.previewServer;
+    this.previewServer = null;
+    this.previewPort = null;
+    if (ps) {
+      ps.closeAllConnections?.();
+      await new Promise((r) => ps.close(() => r()));
+    }
     if (s) await new Promise((r) => s.close(() => r()));
   }
 
@@ -218,6 +277,7 @@ export class RemoteAccess {
     // 화면 파일은 누구에게나 줍니다 (허락 전에도 "PC에서 체크해 주세요"를 보여 주기 위해). 데이터는 없습니다.
     if (p === "/m/") return serveStatic(req, res, "/m/index.html"), "done";
     if (/^\/m\/[a-z0-9._-]+\.(js|css|svg|png|webmanifest)$/i.test(p)) return serveStatic(req, res, p), "done";
+    if (/^\/vendor\/(xterm\.js|xterm\.css|addon-fit\.js)$/.test(p)) return serveStatic(req, res, p), "done"; // 터미널 화면 (공개 라이브러리)
 
     const ip = plainIp(req.socket.remoteAddress);
     const peer = await this.peerFor(ip);

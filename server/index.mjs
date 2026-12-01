@@ -18,6 +18,7 @@ import { TerminalSession } from "./terminal.mjs";
 import { PtySession, ptyAvailable, ptyLoadError } from "./pty.mjs";
 import { tailscaleStatus, tailscaleLogin, openPage, loadCatalog } from "./setup.mjs";
 import { RemoteAccess } from "./remote.mjs";
+import { StaticPreview, findLocalUrls, proxyHttp, proxyUpgrade } from "./preview.mjs";
 import { randomBytes, createHash } from "node:crypto";
 import { createPresets, createProject, gitInit, openProject, listAssets, listToolOutputs, importOutput, listDir, fileInfo, gitStatus, saveTextFile } from "./projects.mjs";
 
@@ -42,12 +43,186 @@ const HOST = "127.0.0.1";
 // 에이전트 창: 프로젝트마다 대화 하나. 승인 도구는 이 토큰으로 허브를 부릅니다 (켜질 때마다 새로 만듦).
 const AGENT_TOKEN = randomBytes(24).toString("hex");
 const agentSessions = new Map();
-// 진짜 터미널: 프로젝트마다 PowerShell(ConPTY) 하나
-const ptySessions = new Map();
-function ptySession(dir) {
+// 진짜 터미널: 프로젝트마다 PowerShell(ConPTY) 여러 개 (탭). 탭 번호는 프로젝트 안에서 1부터.
+const ptySessions = new Map(); // "폴더|탭" → PtySession
+const ptyTabs = new Map(); // 폴더 → 탭 번호 목록
+const MAX_PTY_TABS = 8;
+function ptyTabList(dir) {
   const key = path.resolve(dir);
-  if (!ptySessions.has(key)) ptySessions.set(key, new PtySession(key));
-  return ptySessions.get(key);
+  if (!ptyTabs.has(key)) ptyTabs.set(key, [1]);
+  return ptyTabs.get(key);
+}
+// ---------- 열 수 있는 주소 (Cursor처럼: 터미널에 나온 localhost 주소를 눌러서 봄) ----------
+// 터미널 출력에서 http://localhost:포트 주소를 모아 둡니다. PC는 아무 localhost 주소나 볼 수 있지만,
+// 휴대폰 미리보기 통로는 여기 모인 포트(와 HTML 파일 보기 서버)만 엽니다. 허브 자신의 포트는 넣지 않습니다.
+const seenUrls = new Map(); // 폴더 → Map(포트 → { url, from, at })
+const staticViews = new Map(); // 폴더 → StaticPreview (HTML 파일을 화면으로 보기)
+function hubPorts() {
+  return new Set([PORT, remoteAccess?.bind?.port, remoteAccess?.previewPort].filter(Boolean).map(Number));
+}
+function noteUrl(dir, url, from) {
+  let u;
+  try {
+    u = new URL(url);
+  } catch {
+    return;
+  }
+  const port = Number(u.port || 80);
+  if (hubPorts().has(port)) return;
+  const key = path.resolve(dir);
+  if (!seenUrls.has(key)) seenUrls.set(key, new Map());
+  const m = seenUrls.get(key);
+  m.delete(port);
+  m.set(port, { url: `${u.protocol}//${u.host}${u.pathname}`, port, from, at: Date.now() });
+  while (m.size > 12) m.delete(m.keys().next().value);
+}
+function urlList(dir) {
+  const m = seenUrls.get(path.resolve(dir));
+  return m ? [...m.values()].reverse() : [];
+}
+// 휴대폰 통로가 열어도 되는 포트인지 (어느 프로젝트에서든 터미널에 나왔거나, HTML 보기 서버)
+function phoneTarget(port) {
+  port = Number(port);
+  if (!port || hubPorts().has(port)) return null;
+  for (const m of seenUrls.values()) if (m.has(port)) return m.get(port).url;
+  for (const s of staticViews.values()) if (s.port === port) return `http://127.0.0.1:${port}/`;
+  return null;
+}
+async function staticView(dir, file) {
+  const key = path.resolve(dir);
+  let s = staticViews.get(key);
+  if (!s) {
+    s = new StaticPreview(key);
+    staticViews.set(key, s);
+  }
+  const port = await s.start();
+  const rel = String(file ?? "").replace(/\\/g, "/").replace(/^\/+/, "");
+  if (!/\.html?$/i.test(rel) || rel.split("/").some((p) => p === ".." || p.startsWith("."))) throw new Error("HTML 파일만 화면으로 볼 수 있습니다.");
+  if (!existsSync(path.join(key, rel))) throw new Error(`파일이 없습니다: ${rel}`);
+  return { url: `http://127.0.0.1:${port}/${rel.split("/").map(encodeURIComponent).join("/")}`, port };
+}
+
+function ptySession(dir, tab = 1) {
+  const key = path.resolve(dir);
+  const n = Number(tab) || 1;
+  if (!ptyTabList(key).includes(n)) throw new Error("없는 터미널입니다. 닫혔을 수 있습니다.");
+  const k = `${key}|${n}`;
+  if (!ptySessions.has(k)) {
+    const t = new PtySession(key);
+    let tail = "";
+    t.onOutput = (d) => {
+      tail = (tail + d).slice(-4000);
+      const found = findLocalUrls(tail);
+      if (!found.length) return;
+      for (const u of found) noteUrl(key, u, `터미널 ${ptyTabList(key).indexOf(n) + 1}`);
+      tail = tail.slice(-200); // 같은 주소를 계속 다시 모으지 않게
+    };
+    ptySessions.set(k, t);
+  }
+  return ptySessions.get(k);
+}
+
+// ---------- 에이전트가 터미널에서 명령 실행 (사람이 명령마다 승인) ----------
+// 에이전트 명령은 사람 터미널을 건드리지 않게 "에이전트" 탭 하나에서 실행합니다. 화면에서 그대로 보이고,
+// 그 탭에서 사람이 직접 멈추거나(Ctrl+C) 칠 수도 있습니다. 앞 명령이 아직 돌고 있으면(서버 등) 새 탭을 엽니다.
+const agentTabs = new Map(); // 폴더 → { tab, busy }
+const stripAnsi = (s) =>
+  String(s)
+    .replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, "")
+    .replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "")
+    .replace(/\x1b[@-_]/g, "")
+    .replace(/\r\n?/g, "\n")
+    .replace(/[^\S\n]+\n/g, "\n")
+    .replace(/\n{3,}/g, "\n\n");
+function agentTabLabel(key, n) {
+  return `터미널 ${ptyTabList(key).indexOf(n) + 1}`;
+}
+function agentTerminalTab(dir) {
+  const key = path.resolve(dir);
+  const tabs = ptyTabList(key);
+  const cur = agentTabs.get(key);
+  // 사람이 그 탭에서 Ctrl+C로 멈췄으면 끝 표시 없이 프롬프트(PS ...>)로 돌아와 있습니다. 그러면 다시 씁니다.
+  if (cur?.busy && /PS [A-Za-z]:[^>]*>\s*$/.test(stripAnsi(ptySessions.get(`${key}|${cur.tab}`)?.buffer.slice(-2000) ?? ""))) cur.busy = false;
+  if (cur && tabs.includes(cur.tab) && !cur.busy) return cur;
+  if (tabs.length >= MAX_PTY_TABS) throw new Error(`터미널이 이미 ${MAX_PTY_TABS}개라 새로 열 수 없습니다. 쓰지 않는 터미널을 닫아 달라고 사용자에게 부탁하세요.`);
+  const n = Math.max(0, ...tabs) + 1;
+  tabs.push(n);
+  const t = { tab: n, busy: false };
+  agentTabs.set(key, t);
+  return t;
+}
+async function agentTerminalRun(s, command, waitSec) {
+  command = String(command ?? "").trim();
+  if (!command) throw new Error("실행할 명령이 비어 있습니다.");
+  if (command.length > 4000) throw new Error("명령이 너무 깁니다 (4000자 안).");
+  if (/[\r\n]/.test(command)) throw new Error("명령은 한 줄로 보내 주세요. 여러 명령은 ; 로 잇습니다.");
+  const key = path.resolve(s.dir);
+  const wait = Math.max(5, Math.min(600, Number(waitSec) || 60));
+  if (!(await s.requestApproval("terminal_run", { command, cwd: key }))) return { ran: false, text: "사용자가 거절해서 실행하지 않았습니다. 다른 방법을 묻거나 제안해 주세요." };
+  const at = agentTerminalTab(key);
+  const label = agentTabLabel(key, at.tab);
+  const t = ptySession(key, at.tab);
+  if (!t.proc) t.restart();
+  const id = randomBytes(4).toString("hex");
+  // 시작·끝 표시: 화면에 되찍히는 입력 줄에는 문자열이 쪼개져 있어서, 실제 출력에만 "끝 #id"가 붙어서 나옵니다.
+  // 명령 출력은 Out-Host로 끝 표시보다 먼저 다 찍히게 하고(표 출력이 늦게 나오는 것 막음), 성공/실패는
+  // 새로 생긴 오류와 프로그램 종료 코드로 봅니다. 점(.)으로 실행해서 만든 변수는 다음 명령에도 남습니다.
+  const startMark = `[에이전트 명령 시작 #${id}]`;
+  const line = `Set-Location -LiteralPath '${key.replace(/'/g, "''")}'; $global:LASTEXITCODE = 0; $mhErr = $Error.Count; Write-Host -ForegroundColor DarkGray ('[에이전트 명령 시작 ' + '#${id}]'); . { ${command} } | Out-Host; Write-Host -ForegroundColor DarkGray ('[에이전트 명령 끝 ' + '#${id} ' + $(if ($Error.Count -eq $mhErr -and $LASTEXITCODE -eq 0) { '성공' } else { '실패' }) + ']')`;
+  const endRe = new RegExp(`\\[에이전트 명령 끝 #${id} (성공|실패)\\]`);
+  const promptRe = /PS [A-Za-z]:[^>]*>\s*$/;
+  at.busy = true;
+  s.push({ kind: "term", tab: at.tab, label, command });
+  let out = "";
+  let live = false;
+  let off = () => {};
+  const finished = new Promise((resolve) => {
+    off = t.subscribe((kind, d) => {
+      if (!live || kind !== "data") return;
+      out = (out + d).slice(-400000);
+      const tail = stripAnsi(out.slice(-6000));
+      const m = tail.match(endRe);
+      // 끝 표시 없이 프롬프트로 돌아왔으면(Ctrl+C로 멈춤 등) 실패로 끝난 것으로 봅니다.
+      const si = tail.lastIndexOf(startMark);
+      if (m || (si >= 0 && promptRe.test(tail.slice(si)))) {
+        off();
+        at.busy = false;
+        resolve(m ? m[1] === "성공" : false);
+      }
+    });
+    live = true;
+    // 오래 도는 명령(서버 등)은 30분 뒤에 지켜보기를 그만둡니다. 그 탭은 계속 바쁜 것으로 봅니다.
+    setTimeout(() => (off(), resolve(null)), 30 * 60 * 1000).unref?.();
+  });
+  t.input(line + "\r");
+  const ok = await Promise.race([finished, new Promise((r) => setTimeout(() => r("wait"), wait * 1000))]);
+  // 결과는 시작 표시와 끝 표시 사이만 (되찍힌 입력 줄과 앞 화면은 뺌)
+  let text = stripAnsi(out);
+  if (text.lastIndexOf(startMark) >= 0) text = text.slice(text.lastIndexOf(startMark) + startMark.length);
+  const endAt = text.search(endRe);
+  if (endAt >= 0) text = text.slice(0, endAt);
+  text = text.replace(promptRe, "").trim();
+  if (text.length > 8000) text = "…(앞은 줄임)\n" + text.slice(-8000);
+  const urls = urlList(key)
+    .filter((u) => u.from === label)
+    .map((u) => u.url);
+  const state = ok === "wait" ? "running" : ok === true ? "ok" : ok === false ? "failed" : "running";
+  s.push({ kind: "term-end", tab: at.tab, label, state, urls });
+  const head =
+    state === "running"
+      ? `${label}에서 아직 실행 중입니다 (${wait}초 기다림). 서버처럼 계속 도는 명령이면 정상입니다. 나중에 terminal_read로 출력을 다시 볼 수 있습니다.`
+      : `${label}에서 끝났습니다: ${state === "ok" ? "성공" : "실패"}.`;
+  return { ran: true, state, tab: at.tab, label, urls, text: `${head}${urls.length ? `\n열 수 있는 주소: ${urls.join(", ")} (사용자는 이 주소를 눌러 MakerHub 안에서 봅니다)` : ""}\n--- 출력 ---\n${text || "(출력 없음)"}` };
+}
+function agentTerminalRead(s, tab) {
+  const key = path.resolve(s.dir);
+  const n = Number(tab) || agentTabs.get(key)?.tab;
+  if (!n || !ptyTabList(key).includes(n)) return { text: "읽을 터미널이 없습니다. 에이전트가 아직 명령을 실행하지 않았거나 그 터미널이 닫혔습니다." };
+  const t = ptySessions.get(`${key}|${n}`);
+  let text = stripAnsi(t?.buffer ?? "").trim();
+  if (text.length > 8000) text = "…(앞은 줄임)\n" + text.slice(-8000);
+  const busy = agentTabs.get(key)?.tab === n && agentTabs.get(key)?.busy;
+  return { text: `${agentTabLabel(key, n)}${busy ? " (에이전트 명령이 아직 실행 중)" : ""}의 최근 출력:\n${text || "(출력 없음)"}` };
 }
 
 // 터미널 창(간단한 줄 단위): 프로젝트마다 PowerShell 하나
@@ -705,11 +880,49 @@ async function handler(req, res, remote = null) {
     }
 
     // ---------- 프로젝트 ----------
+    // PC의 기본 브라우저로 이 PC의 주소 열기 (미리보기의 [브라우저로 열기])
+    if (req.method === "POST" && url.pathname === "/api/open-url") {
+      const { url: u } = await body(req);
+      if (typeof u !== "string" || !/^https?:\/\/(localhost|127\.0\.0\.1|\[::1\]):\d{2,5}(\/[\w\-./%~?=#]*)?$/i.test(u)) return send(res, 400, { error: "이 PC의 주소만 열 수 있습니다." });
+      spawn("explorer.exe", [u], { windowsHide: true, detached: true, stdio: "ignore" }).unref();
+      return send(res, 200, { ok: true });
+    }
+
+    // ---------- 열 수 있는 주소 / HTML 파일 보기 ----------
+    if (url.pathname.startsWith("/api/preview/")) {
+      if (!projects.current) return send(res, 400, { error: "먼저 프로젝트를 열어 주세요." });
+      if (req.method === "GET" && url.pathname === "/api/preview/urls") return send(res, 200, { urls: urlList(projects.current), phonePort: remoteAccess.previewPort ?? null });
+      if (req.method === "POST" && url.pathname === "/api/preview/html") {
+        const { file } = await body(req);
+        const r = await staticView(projects.current, file);
+        return send(res, 200, { ...r, phonePort: remoteAccess.previewPort ?? null });
+      }
+      return send(res, 404, { error: "없는 주소입니다." });
+    }
+
     // ---------- 진짜 터미널 (xterm.js ↔ ConPTY). 출력은 SSE, 키 입력은 POST ----------
     if (url.pathname.startsWith("/api/pty/")) {
       if (req.method === "GET" && url.pathname === "/api/pty/info") return send(res, 200, { available: ptyAvailable(), error: ptyLoadError() });
       if (!projects.current) return send(res, 400, { error: "먼저 프로젝트를 열어 주세요." });
-      const t = ptySession(projects.current);
+      const tabs = ptyTabList(projects.current);
+      if (req.method === "GET" && url.pathname === "/api/pty/tabs") return send(res, 200, { tabs, max: MAX_PTY_TABS, agentTab: agentTabs.get(path.resolve(projects.current))?.tab ?? null });
+      if (req.method === "POST" && url.pathname === "/api/pty/new") {
+        if (tabs.length >= MAX_PTY_TABS) return send(res, 400, { error: `터미널은 ${MAX_PTY_TABS}개까지 켤 수 있습니다.` });
+        const n = Math.max(0, ...tabs) + 1;
+        tabs.push(n);
+        return send(res, 200, { tab: n, tabs });
+      }
+      if (req.method === "POST" && url.pathname === "/api/pty/close") {
+        const n = Number(url.searchParams.get("tab")) || 0;
+        const k = `${path.resolve(projects.current)}|${n}`;
+        ptySessions.get(k)?.kill();
+        ptySessions.delete(k);
+        const i = tabs.indexOf(n);
+        if (i >= 0) tabs.splice(i, 1);
+        if (!tabs.length) tabs.push(Math.max(1, n + 1)); // 마지막 탭을 닫으면 새 터미널 하나를 남깁니다
+        return send(res, 200, { tabs });
+      }
+      const t = ptySession(projects.current, url.searchParams.get("tab") ?? 1);
       if (req.method === "GET" && url.pathname === "/api/pty/stream") {
         res.writeHead(200, { "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-store", connection: "keep-alive" });
         res.write(": ok\n\n");
@@ -786,6 +999,16 @@ async function handler(req, res, remote = null) {
           return send(res, 200, await agentPluginCall(s, b));
         }
       }
+      // 에이전트(agent-mcp.mjs)가 부르는 터미널 명령 실행(사람 승인 뒤)과 출력 읽기
+      if (req.method === "POST" && (url.pathname === "/api/agent/terminal-run" || url.pathname === "/api/agent/terminal-read")) {
+        if (req.headers["x-makerhub-agent-token"] !== AGENT_TOKEN) return send(res, 403, { error: "토큰이 맞지 않습니다." });
+        const s = [...agentSessions.values()].find((x) => x.child);
+        if (!s) return send(res, 409, { error: "답하는 중인 에이전트가 없습니다." });
+        if (!ptyAvailable()) return send(res, 200, { text: "이 PC에서는 터미널을 켤 수 없어 명령을 실행하지 못합니다. ```powershell 코드 블록으로 제안해 주세요." });
+        const b = await body(req, 100000);
+        if (url.pathname === "/api/agent/terminal-read") return send(res, 200, agentTerminalRead(s, b.tab));
+        return send(res, 200, await agentTerminalRun(s, b.command, b.wait));
+      }
       // 모델 고르기 (프로젝트와 상관없이 엔진마다 하나)
       if (req.method === "GET" && url.pathname === "/api/agent/models") {
         const cur = settings.agent?.models ?? {};
@@ -804,8 +1027,10 @@ async function handler(req, res, remote = null) {
       const s = agentSession(projects.current);
       if (req.method === "GET" && url.pathname === "/api/agent/state") {
         const engines = await engineStatus(url.searchParams.get("fresh") === "1");
-        return send(res, 200, { engines, ...s.view(Number(url.searchParams.get("after") ?? 0)) });
+        return send(res, 200, { engines, ...s.view(Number(url.searchParams.get("after") ?? 0), Number(url.searchParams.get("limit") ?? 0)) });
       }
+      // 위로 올렸을 때 더 오래된 대화
+      if (req.method === "GET" && url.pathname === "/api/agent/older") return send(res, 200, s.older(url.searchParams.get("before"), url.searchParams.get("limit")));
       if (req.method === "POST" && url.pathname === "/api/agent/send") {
         const { engine, text, attachments } = await body(req, 200000);
         await s.send(engine === "cursor" ? "cursor" : "claude", text, await engineStatus(), attachments);
@@ -867,6 +1092,10 @@ async function handler(req, res, remote = null) {
         const { id } = await body(req);
         s.remove(String(id ?? ""));
         return send(res, 200, { ok: true, sessions: s.listView() });
+      }
+      if (req.method === "POST" && url.pathname === "/api/agent/auto-write") {
+        const { on } = await body(req);
+        return send(res, 200, s.setAutoWrite(on === true));
       }
       if (req.method === "POST" && url.pathname === "/api/agent/decide") {
         const { id, allow, remember } = await body(req);
@@ -1046,6 +1275,30 @@ const remoteAccess = new RemoteAccess({
   devicesFile: path.join(DATA, "remote-devices.json"),
   port: Number(process.env.MAKERHUB_REMOTE_PORT ?? 8775),
 });
+// 휴대폰 미리보기 통로: http://<Tailscale 주소>:<통로 포트>/?__mh_port=5173&__mh_path=/ 로 열면
+// 그 포트를 쿠키에 적고, 그 뒤 요청은 PC의 localhost:5173으로 그대로 전달합니다.
+// 터미널에 나온 포트와 HTML 보기 서버만 열 수 있고, 허브 자신의 포트는 열 수 없습니다.
+const PICK_FIRST = "<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><body style='font:16px sans-serif;background:#1e1e1e;color:#ccc;padding:24px'>열 주소가 정해지지 않았습니다. MakerHub 휴대폰 화면의 터미널이나 에이전트 답에 나온 주소의 [열기]를 눌러 주세요.";
+const portCookie = (req) => Number(/(?:^|;\s*)mh_port=(\d{2,5})/.exec(req.headers.cookie ?? "")?.[1] ?? 0);
+remoteAccess.preview = {
+  http(req, res) {
+    const u = new URL(req.url, "http://x");
+    const want = u.searchParams.get("__mh_port");
+    if (want) {
+      if (!phoneTarget(want)) return res.writeHead(403, { "content-type": "text/plain; charset=utf-8" }).end("PC 터미널에 나온 주소만 열 수 있습니다.");
+      const to = u.searchParams.get("__mh_path") || "/";
+      return res.writeHead(302, { "set-cookie": `mh_port=${Number(want)}; Path=/; HttpOnly; SameSite=Lax`, location: to.startsWith("/") && !to.startsWith("//") ? to : "/", "cache-control": "no-store" }).end();
+    }
+    const target = phoneTarget(portCookie(req));
+    if (!target) return res.writeHead(503, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" }).end(PICK_FIRST);
+    proxyHttp(target, req, res);
+  },
+  upgrade(req, socket, head) {
+    const target = phoneTarget(portCookie(req));
+    if (!target) return socket.destroy();
+    proxyUpgrade(target, req, socket, head);
+  },
+};
 
 let shuttingDown = false;
 function shutdown() {
@@ -1085,6 +1338,7 @@ export async function shutdownHub() {
   shuttingDown = true;
   await Promise.all([...agentSessions.values()].map((s) => s.stop().catch(() => {})));
   await Promise.all([...termSessions.values()].map((s) => s.kill().catch(() => {})));
+  for (const s of staticViews.values()) s.stop();
   for (const s of ptySessions.values()) s.kill();
   await Promise.all(
     [...tools.values()].map(async ({ m, p }) => {

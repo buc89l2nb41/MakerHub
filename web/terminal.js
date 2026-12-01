@@ -2,7 +2,8 @@
 // - 진짜 터미널: xterm.js 화면에 바로 칩니다. 허브의 PowerShell(ConPTY)과 키·출력을 그대로 주고받습니다.
 // - 진짜 터미널을 못 켜는 환경이면 예전의 한 줄씩 실행하는 방식으로 씁니다.
 // app.js의 h, $, api, post, store를 씁니다.
-const TM = { mode: null, project: null, term: null, fit: null, es: null, inQ: "", inTimer: null, sizeTimer: null };
+const TM = { mode: null, project: null, conn: null, tab: 1, tabs: [1], term: null, fit: null, es: null, inQ: "", inTimer: null, sizeTimer: null };
+const tabQ = () => `?tab=${TM.tab}`;
 
 function termOpen(open) {
   $("#term").hidden = !open;
@@ -39,7 +40,7 @@ async function termRun(cmd) {
   if (TM.mode === "pty") {
     await new Promise((r) => setTimeout(r, 400)); // 화면이 붙고 프롬프트가 뜰 시간을 줍니다
     TM.term?.focus();
-    await post("/api/pty/input", { data: cmd + "\r" });
+    await post(`/api/pty/input${tabQ()}`, { data: cmd + "\r" });
   } else await lineRun(cmd);
 }
 
@@ -94,6 +95,19 @@ function ptyInit() {
     }
     return true;
   });
+  // 출력에 나온 http://localhost:포트 주소는 눌러서 MakerHub 안에서 엽니다 (Cursor처럼).
+  TM.term.registerLinkProvider({
+    provideLinks(y, cb) {
+      const line = TM.term.buffer.active.getLine(y - 1)?.translateToString(true) ?? "";
+      const links = [...line.matchAll(LOCAL_URL_RE)].map((m) => ({
+        range: { start: { x: m.index + 1, y }, end: { x: m.index + m[0].length, y } },
+        text: m[0],
+        decorations: { underline: true, pointerCursor: true },
+        activate: () => openBrowserView(m[0]),
+      }));
+      cb(links.length ? links : undefined);
+    },
+  });
   TM.term.onData((d) => {
     TM.inQ += d;
     if (!TM.inTimer) TM.inTimer = setTimeout(ptyFlush, 8);
@@ -101,11 +115,28 @@ function ptyInit() {
   new ResizeObserver(() => ptyFitSoon()).observe($("#term-xterm"));
 }
 
+// 키 입력은 순서대로 한 번에 하나씩 보냅니다 (동시에 보내면 순서가 바뀌거나 빠질 수 있음). 실패하면 한 번 더 보냅니다.
 async function ptyFlush() {
-  const data = TM.inQ;
-  TM.inQ = "";
   TM.inTimer = null;
-  if (data) await post("/api/pty/input", { data }).catch(() => {});
+  if (TM.sendingKeys) return; // 보내는 중이면 끝난 뒤 이어서 보냄
+  TM.sendingKeys = true;
+  try {
+    while (TM.inQ) {
+      const data = TM.inQ;
+      TM.inQ = "";
+      const tab = TM.tab;
+      try {
+        await post(`/api/pty/input?tab=${tab}`, { data });
+      } catch {
+        await new Promise((r) => setTimeout(r, 300));
+        await post(`/api/pty/input?tab=${tab}`, { data }).catch(() => {});
+      }
+    }
+  } finally {
+    TM.sendingKeys = false;
+  }
+  // 휴대폰이 같은 터미널을 자기 폭으로 바꿨을 수 있으니, PC에서 칠 때 가끔 PC 폭을 다시 알려 줍니다.
+  if (Date.now() - (TM.sizeSent ?? 0) > 3000) ptyFitSoon();
 }
 
 function ptyFitSoon() {
@@ -114,18 +145,99 @@ function ptyFitSoon() {
     if ($("#term").hidden || !TM.fit) return;
     try {
       TM.fit.fit();
-      post("/api/pty/resize", { cols: TM.term.cols, rows: TM.term.rows }).catch(() => {});
+      TM.sizeSent = Date.now();
+      post(`/api/pty/resize${tabQ()}`, { cols: TM.term.cols, rows: TM.term.rows }).catch(() => {});
     } catch {}
   }, 60);
 }
 
+// 터미널 탭: 프로젝트마다 여러 개. 화면(xterm)은 하나이고, 탭을 바꾸면 그 터미널의 지난 화면을 다시 받아 그립니다.
+// 보지 않는 탭도 허브에서 계속 돌아갑니다.
+async function ptyTabs() {
+  try {
+    const r = await api("/api/pty/tabs");
+    TM.tabs = r.tabs;
+    TM.max = r.max;
+    TM.agentTab = r.agentTab ?? null;
+  } catch {
+    return;
+  }
+  if (!TM.tabs.includes(TM.tab)) TM.tab = TM.tabs[0];
+  drawTabs();
+}
+
+function drawTabs() {
+  const box = $("#term-tabs");
+  if (TM.mode !== "pty") return box.replaceChildren();
+  box.replaceChildren(
+    ...TM.tabs.map((n, i) =>
+      h(
+        "span",
+        { class: `term-tab${n === TM.tab ? " on" : ""}${n === TM.agentTab ? " agent" : ""}`, title: n === TM.agentTab ? `터미널 ${i + 1}: 에이전트가 승인받은 명령을 실행하는 곳` : `PowerShell ${i + 1}` },
+        h("button", { class: "term-tab-name", onclick: () => ptySwitch(n) }, n === TM.agentTab ? `${i + 1} · 에이전트` : `PowerShell ${i + 1}`),
+        h("button", { class: "term-tab-x", title: "이 터미널 닫기 (실행 중인 프로그램도 꺼짐)", onclick: () => ptyClose(n) }, "×"),
+      ),
+    ),
+    TM.tabs.length < (TM.max ?? 8) ? h("button", { class: "term-tab-add", title: "새 터미널", onclick: ptyNew }, "+") : null,
+  );
+}
+
+// 에이전트 창의 [터미널 보기]: 터미널을 열고 그 탭으로 갑니다.
+async function termShowTab(n) {
+  termOpen(true);
+  await termEnsure();
+  if (TM.mode !== "pty") return;
+  await ptyTabs();
+  if (TM.tabs.includes(n)) ptySwitch(n);
+}
+
+function ptySwitch(n) {
+  if (n === TM.tab) return TM.term?.focus();
+  TM.tab = n;
+  drawTabs();
+  ptyConnect();
+}
+
+async function ptyNew() {
+  try {
+    const r = await post("/api/pty/new");
+    TM.tabs = r.tabs;
+    ptySwitch(r.tab);
+  } catch (e) {
+    alertErr(e);
+  }
+}
+
+async function ptyClose(n) {
+  try {
+    const r = await post(`/api/pty/close?tab=${n}`);
+    TM.tabs = r.tabs;
+    if (!TM.tabs.includes(TM.tab)) {
+      TM.tab = TM.tabs.at(-1);
+      TM.conn = null;
+    }
+    drawTabs();
+    ptyConnect();
+  } catch (e) {
+    alertErr(e);
+  }
+}
+
 function ptyConnect() {
   const dir = P.data.current.dir;
-  if (TM.es && TM.project === dir) return;
+  const conn = `${dir}|${TM.tab}`;
+  if (TM.es && TM.conn === conn) return;
   termDisconnect();
-  TM.project = dir;
+  if (TM.project !== dir) {
+    TM.project = dir;
+    TM.tab = 1;
+    TM.tabs = [1];
+    ptyTabs().then(() => TM.conn !== `${dir}|${TM.tab}` && ptyConnect());
+  }
+  TM.conn = `${dir}|${TM.tab}`;
+  drawTabs();
   TM.term.reset();
-  TM.es = new EventSource("/api/pty/stream");
+  TM.es = new EventSource(`/api/pty/stream${tabQ()}`);
   TM.es.addEventListener("data", (e) => TM.term.write(JSON.parse(e.data)));
   TM.es.addEventListener("reset", () => TM.term.reset());
   TM.es.onerror = () => {
@@ -145,7 +257,7 @@ function termDisconnect() {
 
 $("#term-restart").addEventListener("click", async () => {
   if (TM.mode === "pty") {
-    await post("/api/pty/restart").catch(alertErr);
+    await post(`/api/pty/restart${tabQ()}`).catch(alertErr);
     TM.term?.focus();
   } else {
     await post("/api/term/restart").catch(alertErr);
@@ -266,3 +378,6 @@ termOpen(store("makerhub.term.open") === "1");
 setInterval(() => {
   if (TM.mode === "line" && !T.timer) linePoll();
 }, 3000);
+
+// PC 창으로 돌아오면 PC 폭으로 다시 맞춥니다 (휴대폰에서 같은 터미널을 봤을 때).
+window.addEventListener("focus", () => TM.mode === "pty" && !$("#term").hidden && ptyFitSoon());

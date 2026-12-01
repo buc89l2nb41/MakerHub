@@ -62,6 +62,8 @@ function setActivity(act) {
   $("#side-tools").hidden = act !== "tools";
   $("#main-explorer").hidden = act !== "explorer";
   $("#main-tools").hidden = act !== "tools";
+  // 미리보기를 보던 중이면 닫습니다 (실행은 계속됨, ▶ 실행으로 다시 봄)
+  $("#main-preview").hidden = true;
   if (act === "tools") renderToolMain();
 }
 for (const b of document.querySelectorAll(".activity button")) b.addEventListener("click", () => setActivity(b.dataset.act));

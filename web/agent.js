@@ -1,8 +1,9 @@
 // 에이전트 창 (작업 화면 오른쪽). app.js의 h, $, api, post를 씁니다.
 // 허브의 /api/agent/* 를 짧은 간격으로 읽어 새 사건(event)만 그립니다.
+const AG_PAGE = 150; // 처음에 보여 줄 대화 사건 수 (위로 올리면 더 불러옴)
 const A = { attach: [], refs: [], conv: null, after: 0, engines: null, engine: store("makerhub.agent.engine") || "claude", running: false, items: new Map(), curText: null, timer: null, project: null };
 
-const TOOL_LABEL = { mcp__makerhub__plugin_call: "플러그인 실행", mcp__makerhub__plugin_list: "플러그인 목록 보기", Read: "읽음", Glob: "파일 찾기", Grep: "내용 찾기", LS: "목록", Edit: "고치기", Write: "쓰기", MultiEdit: "여러 곳 고치기", read: "읽음", glob: "파일 찾기", grep: "내용 찾기", ls: "목록" };
+const TOOL_LABEL = { mcp__makerhub__terminal_run: "명령 실행", mcp__makerhub__terminal_read: "터미널 출력 보기", mcp__makerhub__plugin_call: "플러그인 실행", mcp__makerhub__plugin_list: "플러그인 목록 보기", Read: "읽음", Glob: "파일 찾기", Grep: "내용 찾기", LS: "목록", Edit: "고치기", Write: "쓰기", MultiEdit: "여러 곳 고치기", read: "읽음", glob: "파일 찾기", grep: "내용 찾기", ls: "목록" };
 
 function agentOpen(open) {
   $(".wb").classList.toggle("agent-open", open);
@@ -83,9 +84,9 @@ function renderRich(el, text) {
     const p = h("div", { class: "ag-p" });
     for (const seg of part.replace(/^\n+|\n+$/g, "").split(/(`[^`\n]+`|\*\*[^*\n]+\*\*)/)) {
       if (!seg) continue;
-      if (seg.startsWith("`") && seg.endsWith("`")) p.append(h("code", {}, seg.slice(1, -1)));
-      else if (seg.startsWith("**") && seg.endsWith("**")) p.append(h("b", {}, seg.slice(2, -2)));
-      else p.append(seg);
+      if (seg.startsWith("`") && seg.endsWith("`")) p.append(h("code", {}, ...localLinkNodes(seg.slice(1, -1))));
+      else if (seg.startsWith("**") && seg.endsWith("**")) p.append(h("b", {}, ...localLinkNodes(seg.slice(2, -2))));
+      else p.append(...localLinkNodes(seg));
     }
     out.push(p);
   };
@@ -140,6 +141,7 @@ function pluginResult(ev) {
 
 function approvalCard(ev) {
   if (ev.tool === "mcp__makerhub__plugin_call") return pluginApprovalCard(ev);
+  if (ev.tool === "terminal_run") return termApprovalCard(ev);
   const inp = ev.input ?? {};
   const file = inp.file_path ?? inp.path ?? inp.notebook_path ?? "";
   const preview = h("div", { class: "ag-preview" });
@@ -171,6 +173,27 @@ function approvalCard(ev) {
   return { card, yes, no, status };
 }
 
+// 에이전트가 터미널에서 명령을 실행하려 할 때: 명령을 그대로 보여 주고 승인을 받습니다.
+function termApprovalCard(ev) {
+  const status = h("span", { class: "ag-status" });
+  const yes = h("button", { class: "primary", onclick: () => decide(ev.id, true) }, "승인하고 실행");
+  const no = h("button", { onclick: () => decide(ev.id, false) }, "거절");
+  const card = h(
+    "div",
+    { class: "ag-approval" },
+    h("div", { class: "ag-ap-head" }, h("b", {}, "승인 필요"), h("span", {}, "터미널에서 명령을 실행하려고 합니다")),
+    h("pre", { class: "ag-code ag-cmd" }, String(ev.input?.command ?? "")),
+    h("p", { class: "msg" }, `실행 위치: ${ev.input?.cwd ?? ""} · 에이전트 터미널 탭에서 실행되고, 거기서 Ctrl+C로 멈출 수 있습니다.`),
+    h("div", { class: "actions" }, yes, no, status),
+  );
+  return { card, yes, no, status };
+}
+
+// 에이전트 명령이 실행된 터미널 탭을 엽니다.
+function termOpenButton(tab) {
+  return h("button", { class: "link", onclick: () => termShowTab(tab) }, "터미널 보기");
+}
+
 function relPath(p) {
   const root = (P.data?.current?.dir ?? "").replace(/\\/g, "/").toLowerCase();
   const n = String(p).replace(/\\/g, "/");
@@ -187,8 +210,10 @@ async function decide(id, allow, remember = false) {
 }
 
 function agentAppend(ev) {
-  const log = $("#ag-log");
+  const log = A.logEl ?? $("#ag-log");
   if (ev.kind === "text") {
+    closeSteps();
+    A.lastStep = "답을 쓰는 중";
     if (!A.curText) {
       A.curText = { el: h("div", { class: "ag-msg ai" }), text: "" };
       log.append(A.curText.el);
@@ -198,21 +223,39 @@ function agentAppend(ev) {
     return;
   }
   if (ev.kind !== "turn") A.curText = null;
+  if (!["turn", "tool", "tool-error", "approval-result", "auto"].includes(ev.kind)) closeSteps(); // 승인 카드·알림이 끼면 다음 과정은 새 묶음으로
   if (ev.kind === "turn") return;
   if (ev.kind === "user") {
+    closeSteps();
+    A.turnStart = ev.t;
+    A.lastStep = "시작하는 중";
     log.append(
       h(
         "div",
         { class: "ag-msg user" },
         h("div", { class: "ag-who" }, ev.engine === "cursor" ? "나 → Cursor" : "나 → Claude"),
         h("div", { class: "ag-p" }, ev.text),
+        ev.refs?.length ? h("div", { class: "ag-thumbs" }, ev.refs.map((d) => h("span", { class: "ag-chip", title: d }, "📁 ", baseName(d)))) : null,
         ev.files?.length ? h("div", { class: "ag-thumbs" }, ev.files.map((f) => (f.image ? h("a", { href: attachUrl(f.name), target: "_blank", rel: "noopener" }, h("img", { src: attachUrl(f.name), alt: f.label, loading: "lazy" })) : h("span", { class: "ag-chip" }, "📄 ", f.label)))) : null,
       ),
     );
   } else if (ev.kind === "tool") {
-    log.append(h("div", { class: "ag-tool" }, h("span", { class: "ag-tool-name" }, TOOL_LABEL[ev.name] ?? ev.name), " ", h("span", {}, relPath(ev.detail ?? ""))));
+    const label = `${TOOL_LABEL[ev.name] ?? ev.name} ${relPath(ev.detail ?? "")}`.trim();
+    A.lastStep = label;
+    addStep(h("div", { class: "ag-tool", title: label }, h("span", { class: "ag-tool-name" }, TOOL_LABEL[ev.name] ?? ev.name), " ", h("span", {}, relPath(ev.detail ?? ""))), label);
+  } else if (ev.kind === "auto") {
+    const verb = { Write: "쓰기", Delete: "지우기", Edit: "고치기" }[ev.tool] ?? "고치기";
+    const label = `자동 승인 · ${verb} ${relPath(ev.file ?? "")}`;
+    A.lastStep = label;
+    addStep(h("div", { class: `ag-tool auto${ev.tool === "Delete" ? " del" : ""}`, title: ev.kept ? `${label}\n보관: ${ev.kept}` : label }, h("span", { class: "ag-tool-name" }, "자동 승인"), " ", h("span", {}, `${verb} ${relPath(ev.file ?? "")}${ev.kept ? " (보관함에 둠)" : ""}`)), label);
   } else if (ev.kind === "tool-error") {
-    log.append(h("div", { class: "ag-tool bad" }, ev.text));
+    addStep(h("div", { class: "ag-tool bad" }, ev.text), ev.text);
+  } else if (ev.kind === "done") {
+    closeSteps();
+    const sec = A.turnStart ? Math.max(0, Math.round((ev.t - A.turnStart) / 1000)) : null;
+    const word = { ok: "✓ 답장 완료", stopped: "■ 멈춤", error: "✕ 오류로 끝남" }[ev.result] ?? "✓ 끝";
+    log.append(h("div", { class: `ag-done ${ev.result ?? "ok"}` }, h("span", {}, word + (sec !== null ? ` · ${fmtSec(sec)}` : ""))));
+    A.turnStart = null;
   } else if (ev.kind === "approval") {
     const c = approvalCard(ev);
     A.items.set(ev.id, c);
@@ -230,6 +273,16 @@ function agentAppend(ev) {
     log.append(h("div", { class: "ag-note bad" }, ev.text));
   } else if (ev.kind === "info") {
     log.append(h("div", { class: "ag-note" }, ev.text));
+  } else if (ev.kind === "term") {
+    log.append(h("div", { class: "ag-note ag-term" }, `${ev.label}에서 실행: `, h("code", {}, ev.command), " ", termOpenButton(ev.tab)));
+    // 방금 일어난 일이면 터미널 탭 목록을 새로 받고, 터미널이 열려 있으면 그 탭을 보여 줍니다.
+    if (!A.logEl && Date.now() - (ev.t ?? 0) < 15000 && typeof ptyTabs === "function") {
+      if (!$("#term").hidden) termShowTab(ev.tab);
+      else ptyTabs();
+    }
+  } else if (ev.kind === "term-end") {
+    const word = { ok: "명령 끝 · 성공", failed: "명령 끝 · 실패", running: "명령이 계속 실행 중" }[ev.state] ?? "명령 끝";
+    log.append(h("div", { class: `ag-note ag-term ${ev.state === "failed" ? "bad" : ""}` }, `${ev.label} · ${word}`, ...(ev.urls ?? []).flatMap((u) => [" ", ...localLinkNodes(u)]), " ", termOpenButton(ev.tab)));
   } else if (ev.kind === "plugin-result") {
     log.append(pluginResult(ev));
   }
@@ -333,7 +386,43 @@ function renderRunning() {
   const btn = $("#ag-send");
   btn.textContent = A.running ? "멈추기" : "보내기";
   btn.className = A.running ? "" : "primary";
-  $("#ag-busy").hidden = !A.running;
+  $("#ag-working").hidden = !A.running;
+  $(".agent")?.classList.toggle("ag-is-running", A.running);
+  if (A.running) {
+    $("#ag-working-time").textContent = A.turnStart ? fmtSec(Math.max(0, Math.round((Date.now() - A.turnStart) / 1000))) : "";
+    $("#ag-working-last").textContent = A.lastStep ?? "";
+    if (!A.tick) A.tick = setInterval(renderRunning, 1000);
+  } else {
+    clearInterval(A.tick);
+    A.tick = null;
+  }
+}
+
+const fmtSec = (s) => (s < 60 ? `${s}초` : `${Math.floor(s / 60)}분 ${s % 60}초`);
+
+// 에이전트가 파일을 읽고 찾는 과정은 한 묶음으로 모읍니다 (Cursor처럼 접었다 폈다).
+// 작업하는 동안은 펼쳐 두고, 답 글이 나오거나 끝나면 접습니다. 사용자가 직접 연 묶음은 그대로 둡니다.
+function addStep(node, label) {
+  if (!A.steps?.el.isConnected) {
+    const title = h("span", { class: "ag-steps-title" });
+    const last = h("span", { class: "ag-steps-last" });
+    const body = h("div", { class: "ag-steps-body" });
+    const el = h("details", { class: "ag-steps" }, h("summary", { onclick: () => (el.dataset.user = "1") }, title, last), body);
+    el.open = true;
+    (A.logEl ?? $("#ag-log")).append(el);
+    A.steps = { el, body, title, last, n: 0 };
+  }
+  const g = A.steps;
+  g.body.append(node);
+  g.n++;
+  g.title.textContent = `작업 과정 · ${g.n}단계`;
+  g.last.textContent = label;
+  g.body.scrollTop = g.body.scrollHeight;
+}
+
+function closeSteps() {
+  if (A.steps?.el.isConnected && !A.steps.el.dataset.user) A.steps.el.open = false;
+  A.steps = null;
 }
 
 async function agentPoll(fresh = false) {
@@ -351,7 +440,7 @@ async function agentPoll(fresh = false) {
     $("#ag-log").replaceChildren();
   }
   try {
-    let s = await api(`/api/agent/state?after=${A.after}${fresh ? "&fresh=1" : ""}`);
+    let s = await api(`/api/agent/state?after=${A.after}&limit=${AG_PAGE}${fresh ? "&fresh=1" : ""}`);
     // 다른 대화로 바뀌었으면(이 창, 다른 창, 휴대폰 어디서든) 처음부터 다시 그립니다.
     if (s.conv?.id && A.conv !== s.conv.id) {
       const first = A.conv === null;
@@ -361,7 +450,7 @@ async function agentPoll(fresh = false) {
         A.items.clear();
         A.curText = null;
         $("#ag-log").replaceChildren();
-        s = await api(`/api/agent/state?after=0`);
+        s = await api(`/api/agent/state?after=0&limit=${AG_PAGE}`);
       }
       if (!$("#ag-list").hidden) agentList();
     }
@@ -373,12 +462,22 @@ async function agentPoll(fresh = false) {
     A.engines = s.engines;
     if (A.after === 0 && s.engine) A.engine = store("makerhub.agent.engine") || s.engine;
     renderEngines();
+    if (A.after === 0) {
+      A.hasMore = s.hasMore === true;
+      A.firstSeq = s.events[0]?.seq ?? null;
+      A.justLoaded = s.events.length > 0; // 처음 열면 맨 아래(최근)부터 보여 줌
+    }
+    A.pending = new Set(s.pending ?? []);
     for (const ev of s.events) {
       if (ev.seq <= A.after) continue; // 동시에 두 번 읽었을 때 같은 사건을 두 번 그리지 않게
       agentAppend(ev);
       A.after = ev.seq;
     }
-    if (s.events.length) agentScrollBottom(false);
+    if (s.events.length) agentScrollBottom(A.justLoaded);
+    A.justLoaded = false;
+    // 처음 몇 개가 화면을 다 채우지 못하면 위로 올릴 수가 없으니 바로 더 불러옵니다.
+    const lg = $("#ag-log");
+    if (A.hasMore && lg.scrollHeight <= lg.clientHeight + 80) agentLoadOlder();
     A.running = s.running;
     renderRunning();
   } catch {}
@@ -392,19 +491,27 @@ async function agentSend() {
   }
   const box = $("#ag-input");
   const text = box.value.trim();
-  if (!text) return;
+  if (!text || A.sending) return;
+  // 보내는 동안(Cursor는 몇 초 걸릴 수 있음) 친 글이 지워지지 않게, 입력칸은 보내기 전에 비웁니다.
+  A.sending = true;
+  box.value = "";
   try {
     await post("/api/agent/send", { engine: A.engine, text, attachments: A.attach.map((x) => x.name) });
-    box.value = "";
     A.attach = [];
     renderAttach();
+    A.refs = [];
+    renderRefs();
     A.running = true;
     renderRunning();
     agentPoll();
     setTimeout(() => agentScrollBottom(true), 400);
   } catch (e) {
+    // 못 보냈으면 글을 되돌립니다 (그사이 친 글은 뒤에 붙임).
+    box.value = box.value.trim() ? `${text}\n${box.value}` : text;
     $("#ag-log").append(h("div", { class: "ag-note bad" }, e.message));
     agentScrollBottom(true);
+  } finally {
+    A.sending = false;
   }
 }
 
@@ -550,7 +657,7 @@ function renderRefs() {
           "button",
           {
             class: "ag-chip-x",
-            title: "이 대화에서 빼기",
+            title: "빼기",
             onclick: async () => {
               try {
                 A.refs = (await post("/api/agent/refs", { dir: d, on: false })).refs;
@@ -665,10 +772,66 @@ window.makerhubDrop = async (paths) => {
   $("#ag-add-file").onclick = () => picker.click();
   $("#ag-add-ref").onclick = async () => {
     try {
-      const dir = await browseFolder("에이전트가 참고할 폴더를 고르세요 (이 대화에서 읽을 수 있게 됩니다)", P.data?.current?.dir);
+      const dir = await browseFolder("에이전트가 참고할 폴더를 고르세요 (다음에 보내는 메시지에만 붙습니다)", P.data?.current?.dir);
       if (dir) await addRef(dir);
     } catch (e) {
       agentNote(e.message, true);
     }
   };
 })();
+
+// ---------- 오래된 대화 나눠 불러오기 (위로 올리면 더 나옴) ----------
+async function agentLoadOlder() {
+  if (A.loadingOlder || !A.hasMore || !A.firstSeq) return;
+  A.loadingOlder = true;
+  const log = $("#ag-log");
+  const note = h("div", { class: "ag-note ag-older" }, "이전 대화를 불러오는 중…");
+  log.prepend(note);
+  const conv = A.conv;
+  try {
+    const r = await api(`/api/agent/older?before=${A.firstSeq}&limit=${AG_PAGE}`);
+    if (A.conv !== conv) return;
+    // 지금 그리던 상태를 잠깐 치워 두고, 오래된 것을 따로 그린 뒤 맨 위에 붙입니다.
+    const keep = { curText: A.curText, steps: A.steps, turnStart: A.turnStart, lastStep: A.lastStep };
+    const box = h("div");
+    A.logEl = box;
+    A.curText = null;
+    A.steps = null;
+    const ids = [];
+    try {
+      for (const ev of r.events) {
+        agentAppend(ev);
+        if (ev.kind === "approval") ids.push(ev.id);
+      }
+      if (typeof closeSteps === "function") closeSteps();
+    } finally {
+      A.logEl = null;
+      Object.assign(A, keep);
+    }
+    // 이미 끝난 승인 요청은 단추를 치웁니다.
+    for (const id of ids) {
+      const c = A.items.get(id);
+      if (!c || A.pending?.has(id) || !c.yes?.isConnected) continue;
+      c.yes.remove();
+      c.no.remove();
+      c.keep?.remove();
+      if (!c.status.textContent) c.status.textContent = "끝난 요청";
+    }
+    const oldH = log.scrollHeight;
+    const oldTop = log.scrollTop;
+    note.remove();
+    log.prepend(...box.childNodes);
+    log.scrollTop = oldTop + (log.scrollHeight - oldH);
+    A.hasMore = r.hasMore === true;
+    A.firstSeq = r.events[0]?.seq ?? A.firstSeq;
+  } catch (e) {
+    note.textContent = `이전 대화를 불러오지 못했습니다: ${e.message}`;
+    setTimeout(() => note.remove(), 3000);
+  } finally {
+    note.remove();
+    A.loadingOlder = false;
+  }
+}
+$("#ag-log").addEventListener("scroll", (e) => {
+  if (e.target.scrollTop < 80) agentLoadOlder();
+});

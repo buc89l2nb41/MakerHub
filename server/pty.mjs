@@ -1,6 +1,6 @@
 // 진짜 터미널: 프로젝트마다 PowerShell을 의사 터미널(ConPTY, @lydell/node-pty)로 켜 둡니다.
 // 화면(xterm.js)이 보낸 키 입력을 그대로 넣고, 출력은 그대로 화면으로 흘려보냅니다.
-// 사람이 화면에서 친 것만 들어갑니다. 에이전트는 이 터미널을 쓰지 못합니다.
+// 사람이 화면에서 친 것과, 사람이 승인한 에이전트 명령(에이전트 탭, index.mjs의 agentTerminalRun)만 들어갑니다.
 import { createRequire } from "node:module";
 import { killTreeSync } from "./sys.mjs";
 
@@ -48,6 +48,7 @@ export class PtySession {
       this.buffer += d;
       if (this.buffer.length > MAX_BUFFER) this.buffer = this.buffer.slice(-MAX_BUFFER);
       for (const fn of this.listeners) fn("data", d);
+      this.onOutput?.(d); // 허브가 출력 속 localhost 주소를 모읍니다
     });
     proc.onExit(({ exitCode }) => {
       if (this.proc !== proc) return;

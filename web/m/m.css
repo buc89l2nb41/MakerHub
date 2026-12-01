@@ -106,3 +106,87 @@ video, audio { width: 100%; }
 /* 에이전트 탭: 입력칸이 화면 아래 끝에 붙도록 (입력칸과 아래 탭 사이로 대화글이 비치지 않게) */
 .m-main:has(> .ag) { padding-bottom: 0; }
 .m-main:has(> .ag) .ag-compose { padding-bottom: 10px; }
+.ag-ref-line { font-size: 12px; opacity: .8; margin-top: 4px; }
+/* 작업 과정 묶음 · 답 끝 표시 · 작업 중 */
+.ag-log > * { flex-shrink: 0; }
+.ag-steps { border: 1px solid var(--line-2); border-radius: 10px; font-size: 12.5px; }
+.ag-steps > summary { padding: 8px 10px; color: var(--muted); display: flex; gap: 8px; align-items: baseline; list-style: none; }
+.ag-steps > summary::-webkit-details-marker { display: none; }
+.ag-steps > summary::before { content: "▸"; }
+.ag-steps[open] > summary::before { content: "▾"; }
+.ag-steps-title { color: var(--ink, #ddd); flex: none; }
+.ag-steps-last { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.ag-steps[open] .ag-steps-last { display: none; }
+.ag-steps-body { max-height: 220px; overflow: auto; padding: 4px 10px 8px; display: flex; flex-direction: column; gap: 3px; border-top: 1px solid var(--line-2); word-break: break-all; }
+.ag-done { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: #4cc17f; }
+.ag-done::before, .ag-done::after { content: ""; flex: 1; border-top: 1px solid currentColor; opacity: .35; }
+.ag-done.stopped { color: var(--muted); }
+.ag-done.error { color: var(--bad); }
+.ag-working { display: flex; align-items: center; gap: 8px; padding: 8px 10px; margin-bottom: 6px; font-size: 13px; border-radius: 10px; background: rgba(74,140,255,.14); }
+.ag-working[hidden] { display: none; }
+.ag-working-time { color: var(--muted); flex: none; }
+.ag-working-last { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.ag-spin { width: 13px; height: 13px; flex: none; border: 2px solid #4a8cff; border-right-color: transparent; border-radius: 50%; animation: ag-spin .8s linear infinite; }
+@keyframes ag-spin { to { transform: rotate(360deg); } }
+.m-auto { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); }
+.m-auto:has(input:checked) { color: #4cc17f; }
+.ag-tool.auto { color: #4cc17f; }
+.m-auto[hidden] { display: none; }
+.m-set-row { display: flex; align-items: center; gap: 10px; padding: 12px 0 4px; font-size: 16px; }
+.m-set-row input { width: 22px; height: 22px; }
+/* 에이전트 화면은 좌우로 밀리지 않게: 긴 경로·코드·표는 줄을 바꿔 모두 보이게 합니다 (잘라서 숨기지 않음). */
+.ag, .ag-log, .ag-log > *, .ag-top > *, .ag-compose > * { min-width: 0; max-width: 100%; }
+.ag-log, .ag-log * { overflow-wrap: anywhere; word-break: normal; }
+.ag-log pre, .ag-log .ag-code, .ag-log .ag-diff { white-space: pre-wrap; overflow-x: visible; }
+.ag-log table { display: table; width: 100%; table-layout: fixed; border-collapse: collapse; }
+.ag-log td, .ag-log th { vertical-align: top; }
+.ag-steps > summary { flex-wrap: wrap; }
+.ag-steps-last, .ag-working-last { white-space: normal; overflow: visible; text-overflow: clip; }
+.ag-working { flex-wrap: wrap; }
+.ag-top select { min-width: 0; }
+/* 터미널 탭 */
+.m-tabs { grid-template-columns: repeat(4, 1fr); }
+.m-main:has(> .mt) { padding: 0; overflow: hidden; }
+.mt { display: flex; flex-direction: column; height: 100%; min-height: 0; }
+.mt-tabs { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; padding: 6px 8px; border-bottom: 1px solid var(--line); }
+.mt-tab { display: inline-flex; align-items: center; border-radius: 8px; background: var(--panel); }
+.mt-tab.on { background: #2a3550; }
+.mt-tab button, .mt-add { border: 0; background: none; padding: 6px 10px; font-size: 13px; color: var(--muted); }
+.mt-tab.on button { color: var(--ink, #eee); }
+.mt-x { padding: 6px 8px !important; }
+.mt-screen { flex: 1; min-height: 0; overflow: hidden; background: #141414; padding: 4px 0 0 4px; }
+.mt-screen .xterm { height: 100%; }
+.mt-keys { display: flex; flex-wrap: wrap; gap: 4px; padding: 6px 8px 0; }
+.mt-key { padding: 6px 10px; font-size: 12.5px; }
+.mt-in { display: flex; gap: 6px; padding: 6px 8px 8px; }
+.mt-input { flex: 1; min-width: 0; font-family: Consolas, monospace; font-size: 15px; padding: 8px 10px; }
+/* 휴대폰 화면 전체: 좌우로 밀리지 않게. 넘치는 글은 줄을 바꿔 모두 보이게 하고(잘라서 숨기지 않음),
+   화면 안의 칸이 옆으로 스크롤되지 않게 합니다. 세로 스크롤과 두 손가락 확대는 그대로 됩니다. */
+html, body { width: 100%; max-width: 100%; overflow-x: hidden; overscroll-behavior-x: none; }
+.m-main { overflow-x: hidden; overflow-y: auto; touch-action: pan-y pinch-zoom; }
+.m-main * { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
+.m-main pre, .m-main code, .ag-code { white-space: pre-wrap; overflow-x: visible; }
+.m-main img, .m-main video, .m-main canvas, .m-main iframe, .m-main table { max-width: 100%; }
+.m-main table { table-layout: fixed; width: 100%; }
+.m-item .t b, .m-item .t small, .m-title { white-space: normal; overflow: visible; text-overflow: clip; }
+.m-top, .m-tabs { max-width: 100%; overflow: hidden; }
+/* 입력칸 글자가 16px보다 작으면 iPhone이 화면을 키워서 좌우로 밀립니다. */
+.m-main input, .m-main textarea, .m-main select { font-size: 16px; }
+/* 터미널 화면은 xterm이 폭을 맞추므로 위 줄바꿈 규칙을 적용하지 않습니다. */
+.m-main .mt-screen * { max-width: none; overflow-wrap: normal; }
+.m-main .mt-screen { touch-action: pan-y; }
+/* 이 PC 주소 열기 */
+.mt-urls { display: flex; flex-wrap: wrap; gap: 6px; padding: 6px 8px; border-bottom: 1px solid var(--line); }
+.mt-urls[hidden] { display: none; }
+.mt-url { font-size: 13px; padding: 6px 10px; color: var(--accent); }
+.local-link { color: var(--accent); text-decoration: underline; }
+/* 에이전트 탭: 위 메뉴(대화·설정·엔진)와 아래 입력칸은 그대로 두고 대화만 스크롤합니다. */
+.m-main:has(> .ag) { overflow: hidden; padding-top: 8px; }
+.m-main > .ag { height: 100%; min-height: 0; }
+.ag > .ag-top, .ag > .ag-working, .ag > .ag-chips, .ag > .ag-compose { flex: none; }
+.ag > .ag-log { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; padding-top: 4px; }
+/* 에이전트 명령 실행 */
+.ag-cmd { white-space: pre-wrap; word-break: break-all; }
+.ag-term code { font-family: Consolas, monospace; background: rgba(127,127,127,.15); padding: 1px 4px; border-radius: 3px; word-break: break-all; }
+.ag-term button.link { background: none; border: 0; padding: 0; min-height: 0; color: var(--accent); text-decoration: underline; font-size: inherit; }
+.mt-tab.agent button:first-child { color: var(--accent); }

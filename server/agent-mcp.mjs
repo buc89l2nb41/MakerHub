@@ -43,6 +43,24 @@ const TOOLS = [
       required: ["plugin", "tool"],
     },
   },
+  {
+    name: "terminal_run",
+    description:
+      "사용자 PC의 프로젝트 폴더에서 PowerShell 명령 한 줄을 실행합니다 (MakerHub의 에이전트 터미널 탭에서, 사용자 화면에 그대로 보임). 부를 때마다 사용자가 승인 카드로 허락해야 실행됩니다. 여러 명령은 ; 로 잇습니다. wait초(기본 60, 최대 600)까지 기다려 출력과 성공/실패를 돌려주고, 서버처럼 계속 도는 명령은 '실행 중'으로 돌려줍니다(그 탭에서 계속 돎). 출력에 나온 localhost 주소도 알려 줍니다.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        command: { type: "string", description: "실행할 PowerShell 명령 (한 줄). 프로젝트 폴더에서 시작합니다." },
+        wait: { type: "number", description: "끝나기를 기다릴 초 (기본 60, 최대 600). 서버를 켜는 명령은 10~20초면 됩니다." },
+      },
+      required: ["command"],
+    },
+  },
+  {
+    name: "terminal_read",
+    description: "MakerHub 터미널 탭의 최근 출력을 읽습니다 (승인 없이 됨). tab을 비우면 에이전트가 명령을 실행한 탭입니다. 계속 도는 명령(서버 등)의 오류나 상태를 볼 때 씁니다.",
+    inputSchema: { type: "object", properties: { tab: { type: "number", description: "터미널 탭 번호 (비우면 에이전트 탭)" } } },
+  },
 ];
 
 const send = (obj) => process.stdout.write(JSON.stringify(obj) + "\n");
@@ -100,6 +118,15 @@ async function pluginCall(args) {
   }
 }
 
+async function terminal(path, args, timeoutMs) {
+  try {
+    const r = await hub(path, args, timeoutMs);
+    return { content: [{ type: "text", text: r.text ?? JSON.stringify(r) }], isError: r.ran === false || r.state === "failed" };
+  } catch (e) {
+    return { content: [{ type: "text", text: `실행하지 못했습니다: ${e.message}` }], isError: true };
+  }
+}
+
 async function handle(msg) {
   const { id, method, params } = msg;
   if (method === "initialize")
@@ -113,6 +140,9 @@ async function handle(msg) {
   if (method === "tools/call") {
     if (params?.name === "plugin_list") return reply(id, await pluginList().catch((e) => ({ content: [{ type: "text", text: e.message }], isError: true })));
     if (params?.name === "plugin_call") return reply(id, await pluginCall(params.arguments ?? {}));
+    // 승인은 허브가 실행 직전에 카드로 받습니다 (Claude·Cursor 같은 방식).
+    if (params?.name === "terminal_run") return reply(id, await terminal("/api/agent/terminal-run", { command: params.arguments?.command, wait: params.arguments?.wait }, 27 * 60 * 1000));
+    if (params?.name === "terminal_read") return reply(id, await terminal("/api/agent/terminal-read", { tab: params.arguments?.tab }, 30000));
     if (params?.name !== "approve" || APPROVE_IN_CALL) return fail(id, -32602, `모르는 도구입니다: ${params?.name}`);
     const decision = await approve(params.arguments ?? {});
     return reply(id, { content: [{ type: "text", text: JSON.stringify(decision) }] });

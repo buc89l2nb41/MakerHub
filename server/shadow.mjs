@@ -13,6 +13,27 @@ export const MANAGED = new Set([".cursor/rules/makerhub.mdc", ".cursor/cli.json"
 
 const rel = (root, abs) => path.relative(root, abs).split(path.sep).join("/");
 
+// 글 안의 경로 바꾸기: [[복사본 폴더, 실제 폴더], ...].
+// D:\a\b, D:\\a\\b(코드 안 문자열), D:/a/b 세 가지 모양을 모두 바꿉니다.
+export function swapPaths(text, pairs) {
+  if (typeof text !== "string" || !text) return text;
+  let out = text;
+  for (const [from, to] of pairs ?? []) {
+    if (!from || !to) continue;
+    const f = path.resolve(from);
+    const t = path.resolve(to);
+    for (const [a, b] of [
+      [f.replace(/\\/g, "\\\\"), t.replace(/\\/g, "\\\\")],
+      [f, t],
+      [f.replace(/\\/g, "/"), t.replace(/\\/g, "/")],
+    ]) {
+      const re = new RegExp(a.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi");
+      out = out.replace(re, () => b);
+    }
+  }
+  return out;
+}
+
 function walk(root, onFile) {
   const go = (dir) => {
     let entries = [];
@@ -85,15 +106,17 @@ export class Shadow {
   }
 
   // 복사본에서 바뀐 파일 목록: [{ rel, op: "add" | "edit" | "delete" }]
-  changes() {
+  // pairs를 주면, 바뀐 글 파일 안에 적힌 복사본 경로를 실제 폴더 경로로 먼저 바꿉니다.
+  changes(pairs = []) {
     const out = [];
     const seen = new Set();
     walk(this.dir, (r, abs) => {
       if (MANAGED.has(r)) return;
       seen.add(r);
       const b = this.base.get(r);
+      if (b && b.shadow === sig(statSync(abs))) return;
+      if (pairs.length) this.fixPaths(abs, pairs);
       if (!b) return out.push({ rel: r, op: "add" });
-      if (b.shadow === sig(statSync(abs))) return;
       // 시각만 바뀌고 내용이 같으면 변경이 아닙니다.
       const p = path.join(this.project, r);
       if (existsSync(p) && readFileSync(p).equals(readFileSync(abs))) return;
@@ -101,6 +124,16 @@ export class Shadow {
     });
     for (const r of this.base.keys()) if (!seen.has(r)) out.push({ rel: r, op: "delete" });
     return out.sort((a, b) => a.rel.localeCompare(b.rel));
+  }
+
+  fixPaths(abs, pairs) {
+    try {
+      const buf = readFileSync(abs);
+      if (buf.length > 4 * 1024 * 1024 || buf.includes(0)) return;
+      const s = buf.toString("utf8");
+      const t = swapPaths(s, pairs);
+      if (t !== s) writeFileSync(abs, t);
+    } catch {}
   }
 
   // 승인 카드에 보여 줄 내용

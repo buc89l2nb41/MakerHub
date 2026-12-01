@@ -7,7 +7,7 @@ import { spawn, execFile } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, writeFileSync, mkdirSync, statSync, renameSync, rmSync, copyFileSync } from "node:fs";
 import path from "node:path";
 import { randomBytes, createHash } from "node:crypto";
-import { Shadow } from "./shadow.mjs";
+import { Shadow, swapPaths } from "./shadow.mjs";
 import { killTree } from "./sys.mjs";
 
 const IS_WIN = process.platform === "win32";
@@ -110,7 +110,7 @@ const SYSTEM_PROMPT = [
   "당신은 MakerHub 안에서 게임 프로젝트 폴더 하나를 돕는 에이전트입니다. 사용자는 한국어를 씁니다. 쉬운 존댓말(~합니다)로 짧고 분명하게 답합니다.",
   "폴더에 makerhub.json이 있으면 MakerHub 게임 프로젝트이고, 구조는 makerhub.json(설정), bible/(기획 문서: 한 줄 소개, 아트 방향, 캐릭터 등), assets/<분류>/<에셋>/v<번호>/ + asset.json(에셋과 출처), checklist.md(체크리스트), inbox/, exports/입니다. 없으면 사용자가 연 보통 폴더이니 그 폴더의 원래 구조를 따릅니다.",
   "파일을 읽는 것은 바로 됩니다. 파일을 고치거나 새로 쓰려면 Edit/Write를 쓰고, 사람이 화면에서 승인해야 적용됩니다. 거절되면 이유를 묻거나 다른 방법을 제안합니다.",
-  "명령 실행과 인터넷 접근은 할 수 없습니다. 명령이 필요하면 직접 실행하지 말고 ```powershell 코드 블록으로 제안합니다(이 PC는 Windows PowerShell입니다). 사용자는 블록의 [터미널에서 실행] 버튼으로 실행하고, 결과를 [에이전트에게] 버튼으로 다시 보내 줍니다. 한 블록에는 함께 실행할 명령만 넣습니다.",
+  "명령은 mcp__makerhub__terminal_run으로 실행합니다(이 PC는 Windows PowerShell, 프로젝트 폴더에서 시작). 부를 때마다 사용자가 승인 카드로 허락하고, 실행은 MakerHub의 에이전트 터미널 탭에서 사용자 화면에 보입니다. 결과(출력, 성공/실패)를 보고 이어서 일합니다. 서버를 켜는 명령은 wait를 10~20초로 짧게 주고, 계속 도는 서버의 출력은 mcp__makerhub__terminal_read로 봅니다. 이 PC는 PowerShell 스크립트 실행이 막혀 있을 수 있으니 npm·npx·yarn은 npm.cmd·npx.cmd·yarn.cmd로 부릅니다. 사용자가 직접 쳐야 하는 명령(로그인 등)은 ```powershell 코드 블록으로 제안합니다. Bash 도구와 인터넷 접근은 쓸 수 없습니다.",
   "제작 도구(플러그인)는 mcp__makerhub__plugin_list로 보고 mcp__makerhub__plugin_call로 씁니다. 부를 때마다 사람이 승인 카드로 허락합니다. 유료 도구는 부르기 전에 예상 비용과 입력을 말로 먼저 알리고, 승인한 입력 그대로만 실행됩니다. 결과 파일 경로는 Read로 열 수 있고, 작은 그림은 결과에 같이 옵니다.",
   "숫자는 파일에서 실제로 확인한 것만 말하고, 모르면 모른다고 합니다. 과장하지 않습니다.",
 ].join("\n");
@@ -154,13 +154,16 @@ const CURSOR_RULES = {
     "---",
     "당신은 MakerHub 안에서 게임 프로젝트 폴더 하나를 돕는 에이전트입니다. 사용자는 한국어를 씁니다. 쉬운 존댓말(~합니다)로 짧고 분명하게 답합니다.",
     "이 폴더는 프로젝트의 작업용 복사본입니다. 파일을 만들고 고치면, 답이 끝난 뒤 사용자가 파일마다 승인한 것만 실제 프로젝트에 적용됩니다. 무엇을 왜 바꿨는지 짧게 정리해 주세요.",
-    "셸 명령은 실행하지 않습니다. 명령이 필요하면 ```powershell 코드 블록으로 제안합니다(이 PC는 Windows PowerShell). 사용자가 블록의 버튼으로 실행하고 결과를 보내 줍니다.",
+    "사용자는 이 복사본이 아니라 실제 프로젝트 폴더에서 일합니다(터미널도 거기서 열림). 실제 폴더 경로는 메시지 끝 [MakerHub 작업 폴더]에 있습니다. 파일 안의 경로와 사용자에게 주는 명령에는 이 복사본 경로(cursor-shadow)를 쓰지 않습니다. 프로젝트 안 파일은 상대 경로로 쓰고, 전체 경로가 꼭 필요하면 실제 폴더 경로를 씁니다.",
+    "프로젝트 바깥 폴더(다른 프로젝트의 node_modules 등)를 실행에 필요한 파일로 가리키지 않습니다. 필요한 파일은 프로젝트 안에 두도록 합니다.",
+    "내장 셸 도구는 쓰지 않습니다(막혀 있음). 명령은 MCP 서버 makerhub의 terminal_run으로 실행합니다(Windows PowerShell). 부를 때마다 사용자가 승인 카드로 허락하고, 실제 프로젝트 폴더에서 MakerHub 에이전트 터미널 탭으로 실행되어 사용자 화면에 보입니다. 결과(출력, 성공/실패)를 보고 이어서 일합니다. 서버를 켜는 명령은 wait를 10~20초로 짧게 주고, 계속 도는 서버의 출력은 terminal_read로 봅니다. 이 PC는 PowerShell 스크립트 실행이 막혀 있을 수 있으니 npm·npx·yarn은 npm.cmd·npx.cmd·yarn.cmd로 부릅니다.",
+    "주의: terminal_run은 이 복사본이 아니라 실제 프로젝트 폴더에서 돕니다. 이번 답에서 만들거나 고친 파일은 답이 끝나고 사용자가 승인한 뒤에야 실제 폴더에 들어갑니다. 그래서 방금 고친 파일이 필요한 명령(빌드, 실행, 테스트)은 이번 답에서 실행하지 말고, 답 끝에 '승인한 뒤 실행해 보겠다'고 알린 뒤 다음 답에서 실행합니다.",
     "제작 도구(플러그인)는 MCP 서버 makerhub의 plugin_list로 보고 plugin_call로 씁니다. plugin_call은 부를 때마다 사용자가 화면의 승인 카드로 허락해야 실행되고, 거절되면 실패로 돌아옵니다. 유료 도구는 부르기 전에 예상 비용과 입력을 말로 먼저 알리고, 승인한 입력 그대로만 실행됩니다.",
     "plugin_call 결과에는 상태, 메시지, 결과 파일의 전체 경로, 작은 그림이 옵니다. 결과 파일 경로를 답에 적어 사용자가 알 수 있게 합니다. 결과 파일은 플러그인 결과 폴더에 있고 읽을 수 있습니다.",
     "숫자는 파일에서 실제로 확인한 것만 말합니다.",
     "",
   ].join("\n"),
-  ".cursor/cli.json": JSON.stringify({ permissions: { allow: ["Mcp(makerhub:plugin_list)", "Mcp(makerhub:plugin_call)"], deny: ["Shell(*)"] } }, null, 2) + "\n",
+  ".cursor/cli.json": JSON.stringify({ permissions: { allow: ["Mcp(makerhub:plugin_list)", "Mcp(makerhub:plugin_call)", "Mcp(makerhub:terminal_run)", "Mcp(makerhub:terminal_read)"], deny: ["Shell(*)"] } }, null, 2) + "\n",
 };
 
 const ATTACH_MAX = 20 * 1024 * 1024;
@@ -184,6 +187,47 @@ export class AgentSession {
     this.load();
   }
 
+  // 프로젝트마다: 지금 대화 번호와 "프로젝트 안 파일은 자동 승인" 설정
+  writeState(current) {
+    writeFileSync(this.stateFile, JSON.stringify({ current, autoWrite: this.autoWrite === true }));
+  }
+
+  // 파일 자동 승인: 프로젝트 안 파일 만들기·고치기·지우기를 묻지 않습니다. 지운 파일은 보관함에 남깁니다.
+  setAutoWrite(on) {
+    this.autoWrite = on === true;
+    try {
+      this.writeState(this.conv?.id ?? null);
+    } catch {}
+    return { autoWrite: this.autoWrite };
+  }
+
+  get trashDir() {
+    return path.join(this.hub.dataDir, "agent-trash", this.key);
+  }
+
+  // 지우기 전에 보관함으로 복사해 둡니다: data/agent-trash/<프로젝트>/<시각>/<원래 경로>
+  keepDeleted(rel) {
+    const src = path.join(this.dir, rel);
+    if (!existsSync(src)) return null;
+    const d = new Date();
+    const p = (n) => String(n).padStart(2, "0");
+    this.trashStamp ??= `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
+    const dst = path.join(this.trashDir, this.trashStamp, rel);
+    mkdirSync(path.dirname(dst), { recursive: true });
+    copyFileSync(src, dst);
+    return dst;
+  }
+
+  // 자동 승인해도 되는 파일인가: 연 폴더 안이고, MakerHub·git 기록 폴더가 아닌 것
+  autoWritable(file) {
+    if (!this.autoWrite || !file) return false;
+    const root = path.resolve(this.dir).toLowerCase();
+    const f = path.resolve(this.dir, String(file)).toLowerCase();
+    if (!f.startsWith(root + path.sep)) return false;
+    const first = f.slice(root.length + 1).split(path.sep)[0];
+    return first !== ".makerhub" && first !== ".git";
+  }
+
   convFile(id) {
     if (!/^[0-9a-z-]{6,40}$/.test(String(id))) throw new Error("대화 번호가 이상합니다.");
     return path.join(this.convDir, `${id}.json`);
@@ -204,13 +248,15 @@ export class AgentSession {
         const id = AgentSession.newId();
         const created = v.events?.[0]?.t ?? Date.now();
         writeFileSync(this.convFile(id), JSON.stringify({ id, title: null, created, engine: v.engine ?? "claude", ids: v.ids ?? {}, events: v.events ?? [] }, null, 1));
-        writeFileSync(this.stateFile, JSON.stringify({ current: id }));
+        this.writeState(id);
         renameSync(this.legacyFile, this.legacyFile + ".bak");
       } catch {}
     }
     let current = null;
     try {
-      current = JSON.parse(readFileSync(this.stateFile, "utf8")).current;
+      const st = JSON.parse(readFileSync(this.stateFile, "utf8"));
+      current = st.current;
+      this.autoWrite = st.autoWrite === true;
     } catch {}
     if (!current || !existsSync(path.join(this.convDir, `${current}.json`))) current = this.list()[0]?.id ?? null;
     if (current) this.open(current);
@@ -228,7 +274,7 @@ export class AgentSession {
     this.events = (v.events ?? []).filter((e) => e.kind !== "approval" || e.status !== "pending");
     this.seq = this.events.at(-1)?.seq ?? 0;
     try {
-      writeFileSync(this.stateFile, JSON.stringify({ current: id }));
+      this.writeState(id);
     } catch {}
   }
 
@@ -241,7 +287,7 @@ export class AgentSession {
     this.events = [];
     this.seq = 0;
     try {
-      writeFileSync(this.stateFile, JSON.stringify({ current: this.conv.id }));
+      this.writeState(this.conv.id);
     } catch {}
   }
 
@@ -330,7 +376,7 @@ export class AgentSession {
     return f;
   }
 
-  // 참고 폴더 (이 대화에서 에이전트가 읽을 수 있는 바깥 폴더)
+  // 참고 폴더: 다음에 보낼 메시지 하나에만 붙는 바깥 폴더 (보내면 비워집니다)
   setRef(dir, on) {
     const abs = path.resolve(String(dir ?? ""));
     if (on) {
@@ -363,11 +409,30 @@ export class AgentSession {
   reviewCursorChanges() {
     let list = [];
     try {
-      list = this.shadow.changes();
+      list = this.shadow.changes(this.cursorPairs ?? [[this.shadow.dir, this.dir]]);
     } catch (e) {
       this.push({ kind: "error", text: `바뀐 파일을 확인하지 못했습니다: ${e.message}` });
       return;
     }
+    if (!list.length) return;
+    // 자동 승인: 프로젝트 안에서 만들고 고친 파일은 바로 옮깁니다 (지운 파일은 계속 물음).
+    // 지운 파일은 보관함에 먼저 복사해 두고 지웁니다.
+    const auto = list.filter((c) => this.autoWritable(c.rel));
+    this.trashStamp = null;
+    for (const c of auto) {
+      try {
+        const kept = c.op === "delete" ? this.keepDeleted(c.rel) : null;
+        this.shadow.apply(c);
+        this.push({ kind: "auto", tool: c.op === "add" ? "Write" : c.op === "delete" ? "Delete" : "Edit", file: path.join(this.dir, c.rel), kept });
+      } catch (e) {
+        try {
+          this.shadow.revert(c);
+        } catch {}
+        (this.cursorRejected ??= []).push(c.rel);
+        this.push({ kind: "error", text: e.message });
+      }
+    }
+    list = list.filter((c) => !auto.includes(c));
     if (!list.length) return;
     this.push({ kind: "info", text: `Cursor가 파일 ${list.length}개를 바꿨습니다. 아직 프로젝트에는 적용되지 않았습니다. 하나씩 승인하면 적용됩니다.` });
     for (const c of list) {
@@ -447,14 +512,38 @@ export class AgentSession {
     return ev;
   }
 
-  view(after = 0) {
+  // 처음 열 때(after=0)는 최근 limit개만 줍니다 (오래된 것은 위로 올리면 older로). 답 중간에서 자르지 않게
+  // 사용자 메시지에서 시작하도록 조금 더 앞에서 자릅니다.
+  pageStart(end, limit) {
+    let start = Math.max(0, end - limit);
+    while (start > 0 && this.events[start]?.kind !== "user" && end - start < limit + 300) start--;
+    return start;
+  }
+
+  older(before, limit = 150) {
+    const end = this.events.findIndex((e) => e.seq >= Number(before));
+    const stop = end < 0 ? this.events.length : end;
+    const start = this.pageStart(stop, Math.max(20, Math.min(500, Number(limit) || 150)));
+    return { events: this.events.slice(start, stop), hasMore: start > 0 };
+  }
+
+  view(after = 0, limit = 0) {
+    let events = this.events.filter((e) => e.seq > after);
+    let hasMore = false;
+    if (!after && limit > 0 && this.events.length > limit) {
+      const start = this.pageStart(this.events.length, limit);
+      events = this.events.slice(start);
+      hasMore = start > 0;
+    }
     return {
       engine: this.engine,
       conv: { id: this.conv?.id ?? null, title: this.conv?.title || (this.events.length ? AgentSession.autoTitle(this.events) : "새 대화") },
       running: Boolean(this.child),
-      events: this.events.filter((e) => e.seq > after),
+      events,
+      hasMore,
       pending: [...this.approvals.keys()],
       refs: this.refs ?? [],
+      autoWrite: this.autoWrite === true,
     };
   }
 
@@ -473,6 +562,12 @@ export class AgentSession {
 
   // 승인 도구(MCP)가 부릅니다. 사람이 고를 때까지 기다립니다.
   requestApproval(tool, input, extra = {}) {
+    // 프로젝트 안 파일 쓰기는 자동 승인을 켜 두었으면 묻지 않습니다 (지우기·명령·바깥 폴더는 계속 물음).
+    const file = input?.file_path ?? input?.notebook_path;
+    if (["Edit", "Write", "MultiEdit", "NotebookEdit"].includes(tool) && this.autoWritable(file)) {
+      this.push({ kind: "auto", tool, file: path.resolve(this.dir, String(file)) });
+      return Promise.resolve(true);
+    }
     const id = randomBytes(6).toString("hex");
     this.push({ kind: "approval", id, tool, input: trimInput(input), ...extra });
     return new Promise((resolve) => {
@@ -544,7 +639,10 @@ export class AgentSession {
     let refShown = refs.map((d) => ({ dir: d, path: d }));
     if (engine === "cursor") refShown = refs.map((d) => ({ dir: d, path: this.refCopy(d) }));
     this.engine = engine;
-    this.push({ kind: "user", engine, model: this.hub.model?.(engine) || null, text, files: files.map((f) => ({ name: f.name, label: f.name.replace(/^[a-z0-9]+-[0-9a-f]{6}-/, ""), image: IMAGE_EXT.has(path.extname(f.name).toLowerCase()) })) });
+    // 그림·참고 폴더는 이 메시지 하나에만 붙습니다. 다음 메시지에는 다시 붙여야 합니다.
+    this.refs = [];
+    this.save();
+    this.push({ kind: "user", engine, model: this.hub.model?.(engine) || null, text, refs, files: files.map((f) => ({ name: f.name, label: f.name.replace(/^[a-z0-9]+-[0-9a-f]{6}-/, ""), image: IMAGE_EXT.has(path.extname(f.name).toLowerCase()) })) });
     let sendText = text;
     const notes = [];
     if (files.length) notes.push("사용자가 붙인 파일 (Read로 열어 보세요. 그림도 열 수 있습니다):", ...files.map((f) => `- ${f.abs}`));
@@ -558,8 +656,11 @@ export class AgentSession {
     if (engine === "cursor") {
       this.shadow.sync(); // 최신 프로젝트 상태로 복사본을 맞춥니다
       this.writeCursorMcp();
+      // 복사본·참고 폴더 복사본 경로 → 실제 경로 (고친 파일, 작업 과정 표시, 답 글에서 바꿈)
+      this.cursorPairs = [[this.shadow.dir, this.dir], ...refShown.filter((r) => r.path !== r.dir).map((r) => [r.path, r.dir])];
+      sendText += `\n\n[MakerHub 작업 폴더]\n실제 프로젝트 폴더: ${this.dir}\n지금 작업하는 곳은 그 복사본입니다. 파일 안이나 명령에는 복사본 경로 대신 상대 경로나 실제 폴더 경로를 씁니다.`;
       if (this.cursorRejected?.length) {
-        sendText = `[MakerHub 알림] 지난번 변경 중 사용자가 거절해서 적용되지 않고 원래대로 돌아간 파일: ${[...new Set(this.cursorRejected)].join(", ")}\n\n${text}`;
+        sendText = `[MakerHub 알림] 지난번 변경 중 사용자가 거절해서 적용되지 않고 원래대로 돌아간 파일: ${[...new Set(this.cursorRejected)].join(", ")}\n\n${sendText}`;
         this.cursorRejected = [];
       }
     }
@@ -631,7 +732,8 @@ export class AgentSession {
           } catch {}
         } else this.reviewCursorChanges();
       }
-      this.push({ kind: "done" });
+      // 답 끝 표시: 정상으로 끝났는지, 멈췄는지, 오류로 끝났는지
+      this.push({ kind: "done", result: child.stopped ? "stopped" : this.gotResult ? "ok" : "error" });
       this.gotResult = false;
       this.save();
     });
@@ -657,7 +759,8 @@ export class AgentSession {
       "--verbose",
       "--include-partial-messages",
       "--permission-mode", "default",
-      "--allowedTools", "Read,Glob,Grep,LS,mcp__makerhub__plugin_list",
+      // terminal_run은 허브가 실행 직전에 승인 카드를 띄우므로 여기서는 묻지 않게 둡니다 (두 번 묻지 않게).
+      "--allowedTools", "Read,Glob,Grep,LS,mcp__makerhub__plugin_list,mcp__makerhub__terminal_run,mcp__makerhub__terminal_read",
       "--disallowedTools", "Bash,BashOutput,KillShell,WebFetch,WebSearch,Task,NotebookEdit",
       "--permission-prompt-tool", "mcp__makerhub__approve",
       "--mcp-config", mcpConfig,
@@ -744,6 +847,11 @@ export class AgentSession {
   }
 
   // Cursor Agent stream-json
+  // Cursor가 보는 복사본 경로를 사용자가 아는 실제 경로로 바꿉니다.
+  realPaths(s) {
+    return swapPaths(String(s ?? ""), this.cursorPairs ?? (this._shadow ? [[this._shadow.dir, this.dir]] : []));
+  }
+
   onCursor(m) {
     if (m.type === "system" && m.subtype === "init") {
       if (m.session_id) this.ids.cursor = m.session_id;
@@ -751,7 +859,7 @@ export class AgentSession {
     }
     if (m.type === "assistant") {
       const t = (m.message?.content ?? []).filter((b) => b.type === "text").map((b) => b.text).join("");
-      if (t) this.push({ kind: "text", text: t });
+      if (t) this.push({ kind: "text", text: this.realPaths(t) });
       return;
     }
     if (m.type === "tool_call" && m.subtype === "started") {
@@ -760,7 +868,13 @@ export class AgentSession {
       const inner = args.args ?? args.arguments ?? {};
       const isMcp = /^mcp/i.test(key);
       const detail = isMcp ? [args.toolName ?? args.name ?? "", inner.plugin, inner.tool].filter(Boolean).join(" · ") : args.path ?? args.pattern ?? args.globPattern ?? args.query ?? "";
-      this.push({ kind: "tool", name: isMcp ? "플러그인 도구" : key.replace(/ToolCall$/, ""), detail });
+      const termTool = isMcp && /terminal_(run|read)/.test(String(args.toolName ?? args.name ?? ""));
+      if (termTool) {
+        const run = /terminal_run/.test(String(args.toolName ?? args.name));
+        this.push({ kind: "tool", name: run ? "mcp__makerhub__terminal_run" : "mcp__makerhub__terminal_read", detail: run ? String(inner.command ?? "").slice(0, 300) : "" });
+        return;
+      }
+      this.push({ kind: "tool", name: isMcp ? "플러그인 도구" : key.replace(/ToolCall$/, ""), detail: this.realPaths(detail) });
       return;
     }
     if (m.type === "result") {
@@ -780,6 +894,8 @@ function flatText(c) {
 function toolDetail(name, input = {}) {
   if (name === "mcp__makerhub__plugin_call") return `${input.plugin ?? "?"} · ${input.tool ?? "?"}`;
   if (name === "mcp__makerhub__plugin_list") return "";
+  if (name === "mcp__makerhub__terminal_run") return String(input.command ?? "").slice(0, 300);
+  if (name === "mcp__makerhub__terminal_read") return input.tab ? `터미널 ${input.tab}` : "";
   return input.file_path ?? input.path ?? input.pattern ?? input.notebook_path ?? input.command ?? "";
 }
 

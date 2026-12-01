@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>MakerHub</title>
   <link rel="stylesheet" href="vendor/xterm.css">
-  <link rel="stylesheet" href="app.css?v=30">
+  <link rel="stylesheet" href="app.css?v=38">
 </head>
 <body>
   <!-- 처음 화면: 프로젝트 목록 + 새 프로젝트 / 폴더 열기 -->
@@ -47,13 +47,22 @@
         <section id="main-explorer" class="main-panel">
           <div id="x-view" class="x-view"></div>
         </section>
+        <section id="main-preview" class="main-panel" hidden aria-label="미리보기">
+          <div class="pv-bar">
+            <button id="pv-reload" class="icon" title="새로고침">↻</button>
+            <input id="pv-url" class="pv-url" spellcheck="false" placeholder="http://localhost:포트" title="Enter로 이동 (이 PC의 localhost 주소만)">
+            <button id="pv-external" class="ghost" title="PC의 기본 브라우저로 열기">브라우저로 열기</button>
+            <button id="pv-close" class="icon" title="닫기 (실행 중인 것은 터미널에서 계속 돎)">×</button>
+          </div>
+          <iframe id="pv-frame" class="pv-frame" title="화면 보기" allow="fullscreen; gamepad; autoplay; clipboard-read; clipboard-write"></iframe>
+        </section>
         <section id="main-tools" class="main-panel" hidden>
           <div id="tool-cards" class="tool-cards"></div>
           <div id="views" class="views" hidden></div>
         </section>
         <section id="term" class="term" hidden aria-label="터미널">
           <div class="term-head">
-            <span>터미널</span><span id="term-cwd" class="term-cwd"></span>
+            <span>터미널</span><span id="term-tabs" class="term-tabs"></span><span id="term-cwd" class="term-cwd"></span>
             <span class="grow"></span>
             <button id="term-to-agent" class="ghost" title="고른 글(없으면 마지막 화면)을 에이전트 입력칸에 붙입니다">에이전트에게</button>
             <button id="term-restart" class="ghost" title="PowerShell을 끄고 새로 켭니다 (실행 중인 프로그램도 꺼짐)">다시 시작</button>
@@ -72,7 +81,7 @@
           <span id="ag-model-box"></span>
           <span class="grow"></span>
           <button id="ag-refresh" class="icon" title="엔진 상태 다시 보기">↻</button>
-          <button id="ag-account" class="icon" title="AI 로그인 설정 (로그인·로그아웃)" onclick="openSetup()">⚙</button>
+          <button id="ag-account" class="icon" title="AI 설정 (로그인, 파일 자동 승인)" onclick="openSetup()">⚙</button>
           <button id="ag-list-btn" class="icon" title="대화 목록">☰</button>
           <button id="ag-new" class="icon" title="새 대화">＋</button>
         </div>
@@ -80,11 +89,12 @@
         <div id="ag-list" class="ag-list" hidden></div>
         <div id="ag-hint" class="ag-hint" hidden></div>
         <div id="ag-log" class="ag-log"></div>
+        <div id="ag-working" class="ag-working" hidden><span class="ag-spin"></span><b>작업 중</b><span id="ag-working-time" class="ag-working-time"></span><span id="ag-working-last" class="ag-working-last"></span></div>
         <div class="ag-compose">
           <div id="ag-refs" class="ag-chips" hidden></div>
           <div id="ag-attach" class="ag-chips" hidden></div>
           <textarea id="ag-input" rows="3" placeholder="프로젝트에 대해 물어보거나 시킵니다 (Enter 보내기, Shift+Enter 줄바꿈)"></textarea>
-          <div class="ag-compose-bar"><span id="ag-busy" class="ag-busy" hidden>답하는 중…</span><span class="grow"></span><button id="ag-add-file" class="icon" title="그림·파일 붙이기 (끌어다 놓기, Ctrl+V도 됨)">📎</button><button id="ag-add-ref" class="icon" title="참고 폴더 추가 (에이전트가 그 폴더를 읽을 수 있게)">📁</button><button id="ag-send" class="primary">보내기</button></div>
+          <div class="ag-compose-bar"><span class="grow"></span><button id="ag-add-file" class="icon" title="그림·파일 붙이기 (끌어다 놓기, Ctrl+V도 됨)">📎</button><button id="ag-add-ref" class="icon" title="참고 폴더 추가 (에이전트가 그 폴더를 읽을 수 있게)">📁</button><button id="ag-send" class="primary">보내기</button></div>
         </div>
       </aside>
     </div>
@@ -95,11 +105,12 @@
   <script src="vendor/addon-fit.js"></script>
   <script src="vendor/qrcode.js"></script>
   <script src="m/toolform.js?v=2"></script>
-  <script src="app.js?v=13"></script>
-  <script src="project.js?v=14"></script>
-  <script src="agent.js?v=14"></script>
-  <script src="terminal.js?v=4"></script>
-  <script src="setup.js?v=9"></script>
+  <script src="app.js?v=14"></script>
+  <script src="project.js?v=15"></script>
+  <script src="agent.js?v=22"></script>
+  <script src="terminal.js?v=9"></script>
+  <script src="preview.js?v=2"></script>
+  <script src="setup.js?v=10"></script>
   <script src="phone.js?v=3"></script>
   <script src="plugins.js?v=6"></script>
 </body>

@@ -341,6 +341,22 @@ async function renderViewer() {
     crumbs,
     info,
     tools,
+    /\.html?$/i.test(name)
+      ? h(
+          "button",
+          {
+            title: "이 HTML 파일을 화면으로 열기 (허브와 다른 주소의 작은 파일 서버로)",
+            onclick: async () => {
+              try {
+                openBrowserView((await post("/api/preview/html", { file: p })).url);
+              } catch (e) {
+                alertErr(e);
+              }
+            },
+          },
+          "화면으로 보기",
+        )
+      : null,
     h("button", { onclick: () => window.open(fileUrl(p), "_blank") }, "새 창"),
     h("button", { onclick: () => xSelect(null) }, "닫기"),
   );

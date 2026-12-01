@@ -154,13 +154,14 @@ function setupDialog(engines) {
   };
 
   dlg.append(
-    h("h2", {}, setupFirstRun ? "AI 에이전트에 로그인할까요?" : "AI 로그인 설정"),
+    h("h2", {}, setupFirstRun ? "AI 에이전트에 로그인할까요?" : "AI 설정"),
     h(
       "p",
       { class: "setup-lead" },
       "에이전트 창은 이 PC에 있는 Claude Code나 Cursor Agent를 그대로 씁니다. 한 번 로그인하면 계속 유지되고, 로그인 정보는 각 프로그램이 저장합니다(MakerHub는 보관하지 않음). 나중에 처음 화면의 [AI 로그인 설정]에서 다시 열 수 있습니다.",
     ),
     list,
+    autoWriteBox(),
     note,
     h("div", { class: "dlg-actions" }, recheck, h("span", { class: "grow" }), h("button", { onclick: finish }, "나중에 하기"), h("button", { class: "primary", onclick: finish }, "완료")),
   );
@@ -169,6 +170,36 @@ function setupDialog(engines) {
   document.body.append(dlg);
   render(engines);
   dlg.showModal();
+}
+
+// 설정 창의 "파일 자동 승인" (연 프로젝트마다 따로 기억)
+function autoWriteBox() {
+  if ($("#workbench")?.hidden !== false || !P.data?.current) return null;
+  const box = h("input", { type: "checkbox" });
+  const msg = h("p", { class: "msg" });
+  api("/api/agent/state?after=999999999")
+    .then((s) => (box.checked = s.autoWrite === true))
+    .catch(() => {});
+  box.addEventListener("change", async () => {
+    try {
+      box.checked = (await post("/api/agent/auto-write", { on: box.checked })).autoWrite;
+      msg.textContent = box.checked ? "켰습니다. 이 프로젝트에서는 파일을 바꿀 때 묻지 않습니다." : "껐습니다. 파일을 바꿀 때마다 묻습니다.";
+    } catch (e) {
+      box.checked = !box.checked;
+      msg.textContent = e.message;
+    }
+  });
+  return h(
+    "div",
+    { class: "setup-row setup-auto" },
+    h(
+      "div",
+      { class: "setup-main" },
+      h("label", { class: "setup-name" }, box, " 파일 자동 승인", h("span", { class: "setup-badge" }, P.data.current.config?.name ?? "이 프로젝트")),
+      h("p", { class: "msg" }, "켜면 에이전트가 이 프로젝트 폴더 안에서 파일을 만들고, 고치고, 지울 때 묻지 않고 바로 적용합니다. 지운 파일은 MakerHub 보관함(data/agent-trash)에 먼저 복사해 둡니다. 프로젝트 바깥 폴더, .makerhub·.git, 플러그인 실행은 계속 묻습니다."),
+      msg,
+    ),
+  );
 }
 
 // 처음 화면의 [AI 로그인 설정]에서 다시 엽니다.

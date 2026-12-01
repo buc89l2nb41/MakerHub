@@ -7,7 +7,8 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="mobile-web-app-capable" content="yes">
   <title>MakerHub</title>
-  <link rel="stylesheet" href="m.css?v=7">
+  <link rel="stylesheet" href="/vendor/xterm.css">
+  <link rel="stylesheet" href="m.css?v=19">
 </head>
 <body>
   <header class="m-top">
@@ -45,8 +46,13 @@
     <button data-tab="agent">에이전트</button>
     <button data-tab="files">파일</button>
     <button data-tab="tools">도구</button>
+    <button data-tab="term">터미널</button>
   </nav>
+  <script src="/vendor/xterm.js"></script>
+  <script src="/vendor/addon-fit.js"></script>
   <script src="toolform.js?v=2"></script>
-  <script src="m.js?v=17"></script>
+  <script src="mterm.js?v=4"></script>
+  <script src="mprev.js?v=2"></script>
+  <script src="m.js?v=27"></script>
 </body>
 </html>
