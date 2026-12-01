@@ -153,7 +153,7 @@ function renderAgent() {
   M.after = 0;
   const sel = h("select", {});
   const log = h("div", { class: "ag-log" });
-  const box = h("textarea", { rows: 1, placeholder: "에이전트에게 말하기" });
+  const box = h("textarea", { rows: 1, placeholder: "메시지 입력" });
   box.value = M.draft;
   box.addEventListener("input", () => (M.draft = box.value));
   // 참고 폴더: PC 폴더를 둘러보고 골라 이 대화에서 에이전트가 읽게 합니다.

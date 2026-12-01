@@ -103,3 +103,6 @@ video, audio { width: 100%; }
 .ag-chip img { width: 40px; height: 40px; object-fit: cover; border-radius: 6px; }
 .m-to-agent { flex: none; font-size: 12px; padding: 4px 8px; }
 .m-file-bar { display: flex; justify-content: flex-end; margin: 4px 0 8px; }
+/* 에이전트 탭: 입력칸이 화면 아래 끝에 붙도록 (입력칸과 아래 탭 사이로 대화글이 비치지 않게) */
+.m-main:has(> .ag) { padding-bottom: 0; }
+.m-main:has(> .ag) .ag-compose { padding-bottom: 10px; }
