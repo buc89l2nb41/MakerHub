@@ -333,12 +333,79 @@ async function loadOlderPhone() {
   }
 }
 
+// 명령 코드 블록(```powershell 등): [터미널에서 실행]은 휴대폰 터미널 탭으로 가서 그 명령을 칩니다. PC와 같은 확인을 거칩니다.
+const M_SHELL_LANG = /^(powershell|pwsh|ps1?|shell|sh|bash|zsh|cmd|bat|console|terminal)$/i;
+const M_RISKY_CMD = /\b(Remove-Item|rm|rmdir|rd|del|erase|Format-Volume|format|Stop-Computer|Restart-Computer|shutdown|Clear-Content|Set-ExecutionPolicy|reg\s+delete)\b|\bgit\s+(push|reset|clean|checkout\s+--)|\bnpm\s+publish\b|\s-rf?\b|\s-Force\b|\s-Recurse\b/i;
+function phoneCodeBlock(lang, code) {
+  const box = h("code", { class: "ag-code" }, ...mLocalLinks(code));
+  if (!M_SHELL_LANG.test(lang.trim())) return box;
+  const lines = code
+    .split(/\r?\n/)
+    .map((l) => l.replace(/^\s*(PS[^>]*>|\$|>)\s+/, ""))
+    .filter((l) => l.trim() && !/^\s*#/.test(l));
+  const run = h("button", { class: "primary" }, "터미널에서 실행");
+  run.onclick = async () => {
+    if (!lines.length) return;
+    const head = lines.length > 1 ? `명령 ${lines.length}줄을 차례로 실행합니다.\n\n${lines.join("\n")}` : lines[0];
+    if (M_RISKY_CMD.test(lines.join("\n")) && !confirm(`지우기·덮어쓰기·되돌리기처럼 되돌리기 어려울 수 있는 명령이 들어 있습니다. 실행할까요?\n\n${head}`)) return;
+    if (lines.length > 1 && !M_RISKY_CMD.test(lines.join("\n")) && !confirm(head)) return;
+    run.disabled = true;
+    try {
+      // 그 터미널에서 프로그램(개발 서버 등)이 돌고 있으면 허브가 빈 터미널(없으면 새 터미널)에서 실행합니다.
+      const r = await post("/api/pty/run", { data: lines.join("\r") + "\r", tab: MT.tab });
+      MT.tab = r.tab;
+      showTab("term");
+    } catch (e) {
+      handleErr(e);
+    } finally {
+      run.disabled = false;
+    }
+  };
+  // 고쳐서 실행하고 싶을 때: 터미널 탭 아래 입력칸에 넣기만 합니다 (실행은 직접 [실행]).
+  const fill = h("button", {}, "입력칸에 넣기");
+  fill.onclick = () => {
+    MT.prefill = lines.join("; ");
+    showTab("term");
+  };
+  const copy = h("button", {}, "복사");
+  copy.onclick = async () => {
+    const ok = await copyText(code);
+    copy.textContent = ok ? "복사함" : "복사 안 됨";
+    setTimeout(() => (copy.textContent = "복사"), 1500);
+  };
+  return h("div", { class: "ag-codebox" }, box, h("div", { class: "row ag-code-bar" }, run, fill, copy));
+}
+
+// 휴대폰은 http(Tailscale 주소)로 열어서 navigator.clipboard가 없습니다. 그때는 예전 방식(execCommand)으로 복사합니다.
+async function copyText(text) {
+  try {
+    if (navigator.clipboard && window.isSecureContext) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {}
+  const ta = h("textarea", { readonly: true, style: "position:fixed;top:0;left:0;width:1px;height:1px;opacity:0;font-size:16px" });
+  ta.value = text;
+  document.body.append(ta);
+  ta.focus();
+  ta.select();
+  ta.setSelectionRange(0, text.length);
+  let ok = false;
+  try {
+    ok = document.execCommand("copy");
+  } catch {}
+  ta.remove();
+  return ok;
+}
+
 function rich(el, text) {
-  const parts = text.replace(/^\s+/, "").split(/```[^\n]*\n?/);
+  // [글, 언어, 코드, (닫는 ```), 글, …] 로 나눕니다 (4개씩 되풀이). 답이 오는 중이라 닫히지 않은 블록도 끝까지 코드로 봅니다.
+  const parts = text.replace(/^\s+/, "").split(/```([^\n`]*)\n?/);
   put(
     el,
     parts.map((part, i) => {
-      if (i % 2) return h("code", { class: "ag-code" }, ...mLocalLinks(part.replace(/\n$/, "")));
+      if (i % 4 === 1 || i % 4 === 3) return null;
+      if (i % 4 === 2) return phoneCodeBlock(parts[i - 1] ?? "", part.replace(/\n$/, ""));
       const span = h("span", {});
       for (const seg of part.split(/(`[^`\n]+`|\*\*[^*\n]+\*\*)/)) {
         if (!seg) continue;
@@ -357,7 +424,7 @@ function relPath(p) {
   return root && n.toLowerCase().startsWith(root + "/") ? n.slice(root.length + 1) : n;
 }
 
-const STEP_LABEL = { mcp__makerhub__terminal_run: "명령 실행", mcp__makerhub__terminal_read: "터미널 출력 보기", mcp__makerhub__plugin_call: "플러그인 실행", mcp__makerhub__plugin_list: "플러그인 목록", Read: "읽음", read: "읽음", Glob: "파일 찾기", glob: "파일 찾기", Grep: "내용 찾기", grep: "내용 찾기", LS: "목록", ls: "목록", Edit: "고치기", MultiEdit: "여러 곳 고치기", Write: "쓰기" };
+const STEP_LABEL = { mcp__makerhub__terminal_run: "명령 실행", mcp__makerhub__terminal_read: "터미널 출력 보기", mcp__makerhub__terminal_wait: "승인·결과 기다림", mcp__makerhub__plugin_wait: "승인·결과 기다림", mcp__makerhub__plugin_call: "플러그인 실행", mcp__makerhub__plugin_list: "플러그인 목록", Read: "읽음", read: "읽음", Glob: "파일 찾기", glob: "파일 찾기", Grep: "내용 찾기", grep: "내용 찾기", LS: "목록", ls: "목록", Edit: "고치기", MultiEdit: "여러 곳 고치기", Write: "쓰기" };
 const fmtSec = (s) => (s < 60 ? `${s}초` : `${Math.floor(s / 60)}분 ${s % 60}초`);
 
 // 작업 과정은 한 묶음으로 모아 접었다 폈다 합니다. 작업하는 동안 펼치고, 답 글이 나오거나 끝나면 접습니다.

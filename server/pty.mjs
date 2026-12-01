@@ -43,6 +43,7 @@ export class PtySession {
       useConpty: true,
     });
     this.proc = proc;
+    this.startedAt = Date.now();
     this.exitInfo = null;
     proc.onData((d) => {
       this.buffer += d;

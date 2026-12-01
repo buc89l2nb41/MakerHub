@@ -38,9 +38,13 @@ async function termRun(cmd) {
   termOpen(true);
   await termEnsure();
   if (TM.mode === "pty") {
-    await new Promise((r) => setTimeout(r, 400)); // 화면이 붙고 프롬프트가 뜰 시간을 줍니다
+    // 지금 탭에서 프로그램(개발 서버 등)이 돌고 있으면 허브가 빈 터미널(없으면 새 터미널)에서 실행하고 그 탭을 알려 줍니다.
+    const r = await post("/api/pty/run", { data: cmd + "\r", tab: TM.tab });
+    TM.tabs = r.tabs;
+    TM.busy = r.busy ?? [];
+    if (r.tab !== TM.tab) ptySwitch(r.tab);
+    else drawTabs();
     TM.term?.focus();
-    await post(`/api/pty/input${tabQ()}`, { data: cmd + "\r" });
   } else await lineRun(cmd);
 }
 
@@ -159,6 +163,7 @@ async function ptyTabs() {
     TM.tabs = r.tabs;
     TM.max = r.max;
     TM.agentTab = r.agentTab ?? null;
+    TM.busy = r.busy ?? [];
   } catch {
     return;
   }
@@ -173,7 +178,10 @@ function drawTabs() {
     ...TM.tabs.map((n, i) =>
       h(
         "span",
-        { class: `term-tab${n === TM.tab ? " on" : ""}${n === TM.agentTab ? " agent" : ""}`, title: n === TM.agentTab ? `터미널 ${i + 1}: 에이전트가 승인받은 명령을 실행하는 곳` : `PowerShell ${i + 1}` },
+        {
+          class: `term-tab${n === TM.tab ? " on" : ""}${n === TM.agentTab ? " agent" : ""}${TM.busy?.includes(n) ? " busy" : ""}`,
+          title: (n === TM.agentTab ? `터미널 ${i + 1}: 에이전트가 승인받은 명령을 실행하는 곳` : `PowerShell ${i + 1}`) + (TM.busy?.includes(n) ? " · 프로그램 실행 중 ([터미널에서 실행]은 다른 터미널에서 실행됨)" : ""),
+        },
         h("button", { class: "term-tab-name", onclick: () => ptySwitch(n) }, n === TM.agentTab ? `${i + 1} · 에이전트` : `PowerShell ${i + 1}`),
         h("button", { class: "term-tab-x", title: "이 터미널 닫기 (실행 중인 프로그램도 꺼짐)", onclick: () => ptyClose(n) }, "×"),
       ),

@@ -68,6 +68,7 @@ async function renderTerm() {
     MT.tabs = r.tabs;
     MT.max = r.max ?? 8;
     MT.agentTab = r.agentTab ?? null;
+    MT.busy = r.busy ?? [];
   } catch (e) {
     put(main, h("p", { class: "msg bad" }, e.message));
     return;
@@ -81,7 +82,7 @@ async function renderTerm() {
       ...MT.tabs.map((n, i) =>
         h(
           "span",
-          { class: `mt-tab${n === MT.tab ? " on" : ""}${n === MT.agentTab ? " agent" : ""}` },
+          { class: `mt-tab${n === MT.tab ? " on" : ""}${n === MT.agentTab ? " agent" : ""}${MT.busy?.includes(n) ? " busy" : ""}` },
           h("button", { onclick: () => ((MT.tab = n), renderTerm()) }, n === MT.agentTab ? `${i + 1} 에이전트` : `PS ${i + 1}`),
           n === MT.tab
             ? h(
@@ -131,13 +132,34 @@ async function renderTerm() {
   const screen = h("div", { class: "mt-screen" });
   const input = h("input", { class: "mt-input", type: "text", placeholder: "명령 입력 후 실행", autocapitalize: "off", autocomplete: "off", spellcheck: "false", enterkeyhint: "send" });
   const run = h("button", { class: "primary" }, "실행");
-  const go = () => {
+  const go = async () => {
     const v = input.value;
     input.value = "";
     mtFit();
+    // 이 터미널에서 프로그램(개발 서버 등)이 돌고 있으면 명령이 그 프로그램에 들어가 버립니다. 어디로 보낼지 묻습니다.
+    let busy = false;
+    try {
+      busy = (await api("/api/pty/tabs")).busy?.includes(MT.tab);
+    } catch {}
+    if (busy && v.trim() && confirm(`이 터미널에서는 프로그램이 실행 중입니다.\n\n[확인] 다른 터미널에서 실행 (없으면 새로 엶)\n[취소] 실행 중인 프로그램에 입력으로 보내기\n\n${v}`)) {
+      try {
+        const r = await post("/api/pty/run", { data: v + "\r", tab: MT.tab });
+        MT.tab = r.tab;
+        renderTerm();
+      } catch (e) {
+        input.value = v;
+        handleErr(e);
+      }
+      return;
+    }
     mtSend(v + "\r");
   };
   run.onclick = go;
+  // 에이전트 답의 [입력칸에 넣기]로 온 명령
+  if (MT.prefill) {
+    input.value = MT.prefill;
+    MT.prefill = "";
+  }
   input.addEventListener("keydown", (e) => {
     if (e.key === "Enter" && !e.isComposing) {
       e.preventDefault();
@@ -154,6 +176,25 @@ async function renderTerm() {
     key("↓", "\x1b[B", "다음 명령"),
     key("Esc", "\x1b", "입력 지우기"),
     key("Enter", "\r", "Enter"),
+    // 붙여넣기: 휴대폰(http)에서는 브라우저가 클립보드 읽기를 막아서, 입력칸을 길게 눌러 붙여넣도록 안내합니다.
+    h(
+      "button",
+      {
+        class: "mt-key",
+        title: "클립보드 붙여넣기",
+        onclick: async () => {
+          try {
+            if (!navigator.clipboard?.readText || !window.isSecureContext) throw new Error();
+            input.value += await navigator.clipboard.readText();
+            input.focus();
+          } catch {
+            input.focus();
+            alert("이 화면에서는 단추로 붙여넣을 수 없습니다. 아래 입력칸을 길게 눌러 [붙여넣기]를 고르세요.");
+          }
+        },
+      },
+      "붙여넣기",
+    ),
     h("button", { class: "mt-key", title: "다시 시작 (PowerShell을 새로 켬)", onclick: async () => confirm("이 터미널을 다시 시작할까요? 안에서 돌던 프로그램도 꺼집니다.") && post(`/api/pty/restart?tab=${MT.tab}`).catch(handleErr) }, "다시 시작"),
   );
   // PC 터미널에 나온 localhost 주소: 누르면 휴대폰에서 엽니다

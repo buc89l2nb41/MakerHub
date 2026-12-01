@@ -522,3 +522,5 @@ a.local-link { color: var(--accent, #4a8cff); text-decoration: underline; cursor
 .ag-term code { font-family: Consolas, monospace; background: var(--panel2, rgba(127,127,127,.12)); padding: 1px 4px; border-radius: 3px; word-break: break-all; }
 .ag-term button.link { background: none; border: 0; padding: 0; color: var(--accent); cursor: pointer; text-decoration: underline; font-size: inherit; }
 .term-tab.agent .term-tab-name { color: var(--accent); }
+/* 프로그램이 돌고 있는 터미널 탭 */
+.term-tab.busy .term-tab-name::before { content: "●"; color: var(--ok, #4cc17f); margin-right: 4px; font-size: 9px; vertical-align: 1px; }

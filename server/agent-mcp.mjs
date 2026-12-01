@@ -57,6 +57,16 @@ const TOOLS = [
     },
   },
   {
+    name: "plugin_wait",
+    description: "plugin_call이 '기다리는 중 (작업 번호)'로 돌아왔을 때 그 번호로 부릅니다. 사용자 승인과 실행이 끝날 때까지 최대 40초씩 기다리고, 아직이면 다시 '기다리는 중'을 돌려줍니다. 결과가 나올 때까지 되풀이합니다.",
+    inputSchema: { type: "object", properties: { id: { type: "string", description: "plugin_call이 준 작업 번호" } }, required: ["id"] },
+  },
+  {
+    name: "terminal_wait",
+    description: "terminal_run이 '아직 기다리는 중 (작업 번호)'로 돌아왔을 때 그 번호로 부릅니다. 사용자가 승인하고 명령이 끝날 때까지 최대 40초씩 기다리고, 아직이면 다시 '기다리는 중'을 돌려줍니다. 결과가 나올 때까지 되풀이합니다.",
+    inputSchema: { type: "object", properties: { id: { type: "string", description: "terminal_run이 준 작업 번호" } }, required: ["id"] },
+  },
+  {
     name: "terminal_read",
     description: "MakerHub 터미널 탭의 최근 출력을 읽습니다 (승인 없이 됨). tab을 비우면 에이전트가 명령을 실행한 탭입니다. 계속 도는 명령(서버 등)의 오류나 상태를 볼 때 씁니다.",
     inputSchema: { type: "object", properties: { tab: { type: "number", description: "터미널 탭 번호 (비우면 에이전트 탭)" } } },
@@ -103,16 +113,18 @@ async function pluginList() {
   return { content: [{ type: "text", text: JSON.stringify(r, null, 1) }] };
 }
 
+// 허브가 40초 안에 결과나 "기다리는 중 (작업 번호)"를 돌려줍니다 (Cursor는 도구 하나를 약 60초만 기다림).
+// Cursor(APPROVE_IN_CALL)는 승인 카드도 허브가 실행 직전에 띄웁니다.
+function pluginReply(r) {
+  if (!r.summary) return { content: [{ type: "text", text: r.text ?? JSON.stringify(r) }], isError: !r.pending };
+  const content = [{ type: "text", text: JSON.stringify(r.summary, null, 1) }];
+  for (const img of r.images ?? []) content.push({ type: "image", data: img.data, mimeType: img.mimeType });
+  return { content, isError: r.summary?.state !== "done" };
+}
+
 async function pluginCall(args) {
-  if (APPROVE_IN_CALL) {
-    const d = await approve({ tool_name: "mcp__makerhub__plugin_call", input: { plugin: args.plugin, tool: args.tool, arguments: args.arguments ?? {} } });
-    if (d.behavior !== "allow") return { content: [{ type: "text", text: `실행하지 않았습니다: ${d.message}` }], isError: true };
-  }
   try {
-    const r = await hub("/api/agent/plugin-call", { plugin: args.plugin, tool: args.tool, arguments: args.arguments ?? {} }, 20 * 60 * 1000);
-    const content = [{ type: "text", text: JSON.stringify(r.summary, null, 1) }];
-    for (const img of r.images ?? []) content.push({ type: "image", data: img.data, mimeType: img.mimeType });
-    return { content, isError: r.summary?.state !== "done" };
+    return pluginReply(await hub("/api/agent/plugin-call", { plugin: args.plugin, tool: args.tool, arguments: args.arguments ?? {}, approve: APPROVE_IN_CALL }, 5 * 60 * 1000));
   } catch (e) {
     return { content: [{ type: "text", text: `실행하지 못했습니다: ${e.message}` }], isError: true };
   }
@@ -121,7 +133,7 @@ async function pluginCall(args) {
 async function terminal(path, args, timeoutMs) {
   try {
     const r = await hub(path, args, timeoutMs);
-    return { content: [{ type: "text", text: r.text ?? JSON.stringify(r) }], isError: r.ran === false || r.state === "failed" };
+    return { content: [{ type: "text", text: r.text ?? JSON.stringify(r) }], isError: !r.pending && (r.ran === false || r.state === "failed") };
   } catch (e) {
     return { content: [{ type: "text", text: `실행하지 못했습니다: ${e.message}` }], isError: true };
   }
@@ -142,6 +154,9 @@ async function handle(msg) {
     if (params?.name === "plugin_call") return reply(id, await pluginCall(params.arguments ?? {}));
     // 승인은 허브가 실행 직전에 카드로 받습니다 (Claude·Cursor 같은 방식).
     if (params?.name === "terminal_run") return reply(id, await terminal("/api/agent/terminal-run", { command: params.arguments?.command, wait: params.arguments?.wait }, 27 * 60 * 1000));
+    if (params?.name === "plugin_wait")
+      return reply(id, await hub("/api/agent/plugin-wait", { id: params.arguments?.id }, 5 * 60 * 1000).then(pluginReply, (e) => ({ content: [{ type: "text", text: `기다리지 못했습니다: ${e.message}` }], isError: true })));
+    if (params?.name === "terminal_wait") return reply(id, await terminal("/api/agent/terminal-wait", { id: params.arguments?.id }, 5 * 60 * 1000));
     if (params?.name === "terminal_read") return reply(id, await terminal("/api/agent/terminal-read", { tab: params.arguments?.tab }, 30000));
     if (params?.name !== "approve" || APPROVE_IN_CALL) return fail(id, -32602, `모르는 도구입니다: ${params?.name}`);
     const decision = await approve(params.arguments ?? {});

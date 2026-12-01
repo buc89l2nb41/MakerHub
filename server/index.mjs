@@ -134,6 +134,24 @@ const stripAnsi = (s) =>
     .replace(/\r\n?/g, "\n")
     .replace(/[^\S\n]+\n/g, "\n")
     .replace(/\n{3,}/g, "\n\n");
+// 터미널이 PowerShell 프롬프트(PS ...>)에서 기다리는지. 아니면 그 안에서 프로그램(개발 서버 등)이 돌고 있는 것입니다.
+const PROMPT_RE = /PS [A-Za-z]:[^>]*>\s*$/;
+function ptyBusy(key, n) {
+  const a = agentTabs.get(key);
+  if (a?.tab === n && a.busy) return true;
+  const t = ptySessions.get(`${key}|${n}`);
+  if (!t?.proc) return false; // 아직 안 켰거나 끝난 터미널은 새로 켜서 씀
+  const tail = stripAnsi(t.buffer.slice(-2000));
+  if (PROMPT_RE.test(tail)) return false;
+  // 막 켜져서 아직 첫 프롬프트가 안 나온 터미널은 비어 있는 것으로 봅니다 (키는 PowerShell이 켜진 뒤 들어감).
+  if (Date.now() - (t.startedAt ?? 0) < 10000 && !/PS [A-Za-z]:[^>]*>/.test(stripAnsi(t.buffer))) return false;
+  return true;
+}
+function ptyBusyList(dir) {
+  const key = path.resolve(dir);
+  return ptyTabList(key).filter((n) => ptyBusy(key, n));
+}
+
 function agentTabLabel(key, n) {
   return `터미널 ${ptyTabList(key).indexOf(n) + 1}`;
 }
@@ -151,7 +169,7 @@ function agentTerminalTab(dir) {
   agentTabs.set(key, t);
   return t;
 }
-async function agentTerminalRun(s, command, waitSec) {
+async function agentTerminalRun(s, command, waitSec, onStart) {
   command = String(command ?? "").trim();
   if (!command) throw new Error("실행할 명령이 비어 있습니다.");
   if (command.length > 4000) throw new Error("명령이 너무 깁니다 (4000자 안).");
@@ -159,6 +177,7 @@ async function agentTerminalRun(s, command, waitSec) {
   const key = path.resolve(s.dir);
   const wait = Math.max(5, Math.min(600, Number(waitSec) || 60));
   if (!(await s.requestApproval("terminal_run", { command, cwd: key }))) return { ran: false, text: "사용자가 거절해서 실행하지 않았습니다. 다른 방법을 묻거나 제안해 주세요." };
+  onStart?.();
   const at = agentTerminalTab(key);
   const label = agentTabLabel(key, at.tab);
   const t = ptySession(key, at.tab);
@@ -170,7 +189,7 @@ async function agentTerminalRun(s, command, waitSec) {
   const startMark = `[에이전트 명령 시작 #${id}]`;
   const line = `Set-Location -LiteralPath '${key.replace(/'/g, "''")}'; $global:LASTEXITCODE = 0; $mhErr = $Error.Count; Write-Host -ForegroundColor DarkGray ('[에이전트 명령 시작 ' + '#${id}]'); . { ${command} } | Out-Host; Write-Host -ForegroundColor DarkGray ('[에이전트 명령 끝 ' + '#${id} ' + $(if ($Error.Count -eq $mhErr -and $LASTEXITCODE -eq 0) { '성공' } else { '실패' }) + ']')`;
   const endRe = new RegExp(`\\[에이전트 명령 끝 #${id} (성공|실패)\\]`);
-  const promptRe = /PS [A-Za-z]:[^>]*>\s*$/;
+  const promptRe = PROMPT_RE;
   at.busy = true;
   s.push({ kind: "term", tab: at.tab, label, command });
   let out = "";
@@ -214,6 +233,55 @@ async function agentTerminalRun(s, command, waitSec) {
       : `${label}에서 끝났습니다: ${state === "ok" ? "성공" : "실패"}.`;
   return { ran: true, state, tab: at.tab, label, urls, text: `${head}${urls.length ? `\n열 수 있는 주소: ${urls.join(", ")} (사용자는 이 주소를 눌러 MakerHub 안에서 봅니다)` : ""}\n--- 출력 ---\n${text || "(출력 없음)"}` };
 }
+// Cursor는 MCP 도구 하나를 약 60초까지만 기다리고 끊습니다. 휴대폰으로 승인하다 보면 그보다 오래 걸리므로,
+// terminal_run은 40초 안에 "아직 기다리는 중 (번호)"로 먼저 돌려주고, 에이전트가 terminal_wait(번호)로 이어서 기다립니다.
+// 플러그인 도구(Cursor는 실행 직전 승인 + 실행이 몇 분 걸릴 수 있음)도 같은 방식으로 plugin_wait(번호)로 기다립니다.
+const agentCmdJobs = new Map(); // 번호 → { promise, result, phase, at, kind }
+const JOB_SLICE = 40 * 1000;
+// run(onStart): 승인을 받고 실행하는 함수. 승인이 끝나 실제로 실행을 시작할 때 onStart()를 부릅니다.
+function agentJobStart(kind, run) {
+  const id = randomBytes(4).toString("hex");
+  const job = { kind, phase: "approval", result: null, at: Date.now() };
+  job.promise = Promise.resolve()
+    .then(() => run(() => (job.phase = "running")))
+    .catch((e) => ({ ran: false, error: e.message, text: `실행하지 못했습니다: ${e.message}` }))
+    .then((r) => (job.result = r));
+  agentCmdJobs.set(id, job);
+  for (const [k, j] of agentCmdJobs) if (Date.now() - j.at > 60 * 60 * 1000) agentCmdJobs.delete(k);
+  return agentJobWait(id, kind);
+}
+async function agentJobWait(id, kind) {
+  const job = agentCmdJobs.get(String(id ?? ""));
+  if (!job || job.kind !== kind) return { ran: false, error: "no-job", text: "그런 번호의 작업이 없습니다. 이미 결과를 받았거나 허브가 다시 켜졌을 수 있습니다." };
+  if (!job.result) await Promise.race([job.promise, new Promise((r) => setTimeout(r, JOB_SLICE))]);
+  if (job.result) {
+    agentCmdJobs.delete(String(id));
+    return job.result;
+  }
+  const what = job.phase === "approval" ? "사용자가 승인 카드를 아직 고르지 않았습니다" : kind === "plugin" ? "플러그인 도구가 아직 실행 중입니다" : "명령이 아직 실행 중입니다";
+  const tool = kind === "plugin" ? "plugin_wait" : "terminal_wait";
+  return {
+    pending: true,
+    id,
+    text: `${what} (작업 번호 ${id}). 끝난 것이 아닙니다. 다른 일을 하거나 답을 끝내지 말고 ${tool} 도구에 id "${id}"를 넣어 바로 다시 부르세요. 결과가 나올 때까지 되풀이합니다. 답을 끝내면 승인 요청과 기다림이 취소됩니다.`,
+  };
+}
+const agentCmdStart = (s, command, wait) => agentJobStart("terminal", (onStart) => agentTerminalRun(s, command, wait, onStart));
+const agentCmdWait = (id) => agentJobWait(id, "terminal");
+// 플러그인 도구: approve면 먼저 승인 카드(무료는 "이 대화에서 계속 허락" 가능, 유료는 이 입력 그대로만).
+function agentPluginStart(s, b, approve) {
+  return agentJobStart("plugin", async (onStart) => {
+    if (approve) {
+      const input = { plugin: b.plugin, tool: b.tool, arguments: b.arguments ?? {} };
+      const info = pluginCallInfo(input);
+      if (!info) throw new Error(`그런 플러그인 도구가 없습니다: ${b.plugin} · ${b.tool}. plugin_list로 확인해 주세요.`);
+      if (!(await s.approvePluginCall(input, info))) return { ran: false, denied: true, text: "사용자가 거절했습니다(또는 승인 시간이 지났습니다). 실행하지 않았습니다." };
+    }
+    onStart();
+    return agentPluginCall(s, b);
+  });
+}
+
 function agentTerminalRead(s, tab) {
   const key = path.resolve(s.dir);
   const n = Number(tab) || agentTabs.get(key)?.tab;
@@ -905,7 +973,26 @@ async function handler(req, res, remote = null) {
       if (req.method === "GET" && url.pathname === "/api/pty/info") return send(res, 200, { available: ptyAvailable(), error: ptyLoadError() });
       if (!projects.current) return send(res, 400, { error: "먼저 프로젝트를 열어 주세요." });
       const tabs = ptyTabList(projects.current);
-      if (req.method === "GET" && url.pathname === "/api/pty/tabs") return send(res, 200, { tabs, max: MAX_PTY_TABS, agentTab: agentTabs.get(path.resolve(projects.current))?.tab ?? null });
+      if (req.method === "GET" && url.pathname === "/api/pty/tabs") return send(res, 200, { tabs, max: MAX_PTY_TABS, agentTab: agentTabs.get(path.resolve(projects.current))?.tab ?? null, busy: ptyBusyList(projects.current) });
+      // 화면의 [터미널에서 실행]·입력칸: 고른 터미널에서 프로그램이 돌고 있으면(개발 서버 등) 명령이 그 프로그램에
+      // 들어가 버리므로, 비어 있는 터미널(없으면 새 터미널)에서 실행합니다. 어느 탭에서 실행했는지 돌려줍니다.
+      if (req.method === "POST" && url.pathname === "/api/pty/run") {
+        const { data, tab } = await body(req, 1024 * 1024);
+        const key = path.resolve(projects.current);
+        let n = Number(tab) || tabs[0];
+        if (!tabs.includes(n) || ptyBusy(key, n)) {
+          n = tabs.find((x) => !ptyBusy(key, x) && agentTabs.get(key)?.tab !== x);
+          if (!n) {
+            if (tabs.length >= MAX_PTY_TABS) return send(res, 400, { error: `모든 터미널(${MAX_PTY_TABS}개)에서 프로그램이 실행 중입니다. 하나를 멈추거나 닫아 주세요.` });
+            n = Math.max(0, ...tabs) + 1;
+            tabs.push(n);
+          }
+        }
+        const t = ptySession(key, n);
+        if (!t.proc) t.restart();
+        t.input(String(data ?? ""));
+        return send(res, 200, { tab: n, tabs, moved: n !== Number(tab), busy: ptyBusyList(key) });
+      }
       if (req.method === "POST" && url.pathname === "/api/pty/new") {
         if (tabs.length >= MAX_PTY_TABS) return send(res, 400, { error: `터미널은 ${MAX_PTY_TABS}개까지 켤 수 있습니다.` });
         const n = Math.max(0, ...tabs) + 1;
@@ -989,25 +1076,28 @@ async function handler(req, res, remote = null) {
         return send(res, 200, { allow: await s.requestApproval(String(tool ?? "?"), input ?? {}) });
       }
       // 에이전트(agent-mcp.mjs)가 부르는 플러그인 도구 목록과 실행
-      if (url.pathname === "/api/agent/plugins" || url.pathname === "/api/agent/plugin-call") {
+      if (["/api/agent/plugins", "/api/agent/plugin-call", "/api/agent/plugin-wait"].includes(url.pathname)) {
         if (req.headers["x-makerhub-agent-token"] !== AGENT_TOKEN) return send(res, 403, { error: "토큰이 맞지 않습니다." });
         if (req.method === "GET" && url.pathname === "/api/agent/plugins") return send(res, 200, { plugins: agentPluginList() });
         if (req.method === "POST" && url.pathname === "/api/agent/plugin-call") {
           const s = [...agentSessions.values()].find((x) => x.child);
           if (!s) return send(res, 409, { error: "답하는 중인 에이전트가 없습니다." });
           const b = await body(req, 3 * 1024 * 1024);
-          return send(res, 200, await agentPluginCall(s, b));
+          // approve: Cursor는 승인 통로가 없어 여기서 승인 카드를 띄웁니다. 40초 안에 결과나 "기다리는 중 (번호)"를 돌려줍니다.
+          return send(res, 200, await agentPluginStart(s, b, b.approve === true));
         }
+        if (req.method === "POST" && url.pathname === "/api/agent/plugin-wait") return send(res, 200, await agentJobWait((await body(req)).id, "plugin"));
       }
       // 에이전트(agent-mcp.mjs)가 부르는 터미널 명령 실행(사람 승인 뒤)과 출력 읽기
-      if (req.method === "POST" && (url.pathname === "/api/agent/terminal-run" || url.pathname === "/api/agent/terminal-read")) {
+      if (req.method === "POST" && ["/api/agent/terminal-run", "/api/agent/terminal-read", "/api/agent/terminal-wait"].includes(url.pathname)) {
         if (req.headers["x-makerhub-agent-token"] !== AGENT_TOKEN) return send(res, 403, { error: "토큰이 맞지 않습니다." });
         const s = [...agentSessions.values()].find((x) => x.child);
         if (!s) return send(res, 409, { error: "답하는 중인 에이전트가 없습니다." });
         if (!ptyAvailable()) return send(res, 200, { text: "이 PC에서는 터미널을 켤 수 없어 명령을 실행하지 못합니다. ```powershell 코드 블록으로 제안해 주세요." });
         const b = await body(req, 100000);
         if (url.pathname === "/api/agent/terminal-read") return send(res, 200, agentTerminalRead(s, b.tab));
-        return send(res, 200, await agentTerminalRun(s, b.command, b.wait));
+        if (url.pathname === "/api/agent/terminal-wait") return send(res, 200, await agentCmdWait(b.id));
+        return send(res, 200, await agentCmdStart(s, b.command, b.wait));
       }
       // 모델 고르기 (프로젝트와 상관없이 엔진마다 하나)
       if (req.method === "GET" && url.pathname === "/api/agent/models") {

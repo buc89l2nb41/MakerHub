@@ -190,3 +190,10 @@ html, body { width: 100%; max-width: 100%; overflow-x: hidden; overscroll-behavi
 .ag-term code { font-family: Consolas, monospace; background: rgba(127,127,127,.15); padding: 1px 4px; border-radius: 3px; word-break: break-all; }
 .ag-term button.link { background: none; border: 0; padding: 0; min-height: 0; color: var(--accent); text-decoration: underline; font-size: inherit; }
 .mt-tab.agent button:first-child { color: var(--accent); }
+/* 명령 코드 블록의 [터미널에서 실행]·[복사] */
+.ag-codebox { margin: 6px 0; }
+.ag-codebox > .ag-code { margin: 0; }
+.ag-code-bar { gap: 6px; margin-top: 4px; }
+.ag-code-bar button { min-height: 34px; padding: 4px 12px; font-size: 13px; }
+/* 프로그램이 돌고 있는 터미널 탭 */
+.mt-tab.busy button:first-child::before { content: "●"; color: var(--ok); margin-right: 4px; font-size: 9px; vertical-align: 1px; }

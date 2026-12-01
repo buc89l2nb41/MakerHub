@@ -42,7 +42,7 @@ const ALLOW = [
   ["GET", /^\/api\/preview\/urls$/], // 터미널에 나온 주소 (화면은 따로 연 미리보기 통로로)
   ["POST", /^\/api\/preview\/html$/], // HTML 파일을 화면으로 보기
   ["GET", /^\/api\/pty\/(info|tabs|stream)$/], // 터미널 보기
-  ["POST", /^\/api\/pty\/(new|close|input|resize|restart)$/], // 터미널 치기
+  ["POST", /^\/api\/pty\/(new|close|input|resize|restart|run)$/], // 터미널 치기
 ];
 
 const plainIp = (a) => String(a ?? "").replace(/^::ffff:/, "");

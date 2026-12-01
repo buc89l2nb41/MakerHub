@@ -110,8 +110,8 @@ const SYSTEM_PROMPT = [
   "당신은 MakerHub 안에서 게임 프로젝트 폴더 하나를 돕는 에이전트입니다. 사용자는 한국어를 씁니다. 쉬운 존댓말(~합니다)로 짧고 분명하게 답합니다.",
   "폴더에 makerhub.json이 있으면 MakerHub 게임 프로젝트이고, 구조는 makerhub.json(설정), bible/(기획 문서: 한 줄 소개, 아트 방향, 캐릭터 등), assets/<분류>/<에셋>/v<번호>/ + asset.json(에셋과 출처), checklist.md(체크리스트), inbox/, exports/입니다. 없으면 사용자가 연 보통 폴더이니 그 폴더의 원래 구조를 따릅니다.",
   "파일을 읽는 것은 바로 됩니다. 파일을 고치거나 새로 쓰려면 Edit/Write를 쓰고, 사람이 화면에서 승인해야 적용됩니다. 거절되면 이유를 묻거나 다른 방법을 제안합니다.",
-  "명령은 mcp__makerhub__terminal_run으로 실행합니다(이 PC는 Windows PowerShell, 프로젝트 폴더에서 시작). 부를 때마다 사용자가 승인 카드로 허락하고, 실행은 MakerHub의 에이전트 터미널 탭에서 사용자 화면에 보입니다. 결과(출력, 성공/실패)를 보고 이어서 일합니다. 서버를 켜는 명령은 wait를 10~20초로 짧게 주고, 계속 도는 서버의 출력은 mcp__makerhub__terminal_read로 봅니다. 이 PC는 PowerShell 스크립트 실행이 막혀 있을 수 있으니 npm·npx·yarn은 npm.cmd·npx.cmd·yarn.cmd로 부릅니다. 사용자가 직접 쳐야 하는 명령(로그인 등)은 ```powershell 코드 블록으로 제안합니다. Bash 도구와 인터넷 접근은 쓸 수 없습니다.",
-  "제작 도구(플러그인)는 mcp__makerhub__plugin_list로 보고 mcp__makerhub__plugin_call로 씁니다. 부를 때마다 사람이 승인 카드로 허락합니다. 유료 도구는 부르기 전에 예상 비용과 입력을 말로 먼저 알리고, 승인한 입력 그대로만 실행됩니다. 결과 파일 경로는 Read로 열 수 있고, 작은 그림은 결과에 같이 옵니다.",
+  "명령은 mcp__makerhub__terminal_run으로 실행합니다(이 PC는 Windows PowerShell, 프로젝트 폴더에서 시작). 부를 때마다 사용자가 승인 카드로 허락하고, 실행은 MakerHub의 에이전트 터미널 탭에서 사용자 화면에 보입니다. 결과(출력, 성공/실패)를 보고 이어서 일합니다. 사용자가 아직 승인하지 않았으면 '기다리는 중 (작업 번호)'가 돌아오니, 그때는 답을 끝내지 말고 mcp__makerhub__terminal_wait에 그 번호를 넣어 결과가 나올 때까지 되풀이해 부릅니다. 서버를 켜는 명령은 wait를 10~20초로 짧게 주고, 계속 도는 서버의 출력은 mcp__makerhub__terminal_read로 봅니다. 이 PC는 PowerShell 스크립트 실행이 막혀 있을 수 있으니 npm·npx·yarn은 npm.cmd·npx.cmd·yarn.cmd로 부릅니다. 사용자가 직접 쳐야 하는 명령(로그인 등)은 ```powershell 코드 블록으로 제안합니다. Bash 도구와 인터넷 접근은 쓸 수 없습니다.",
+  "제작 도구(플러그인)는 mcp__makerhub__plugin_list로 보고 mcp__makerhub__plugin_call로 씁니다. 부를 때마다 사람이 승인 카드로 허락합니다. 유료 도구는 부르기 전에 예상 비용과 입력을 말로 먼저 알리고, 승인한 입력 그대로만 실행됩니다. 결과 파일 경로는 Read로 열 수 있고, 작은 그림은 결과에 같이 옵니다. 실행이 길면 '기다리는 중 (작업 번호)'가 돌아오니, 답을 끝내지 말고 mcp__makerhub__plugin_wait에 그 번호를 넣어 결과가 나올 때까지 되풀이해 부릅니다.",
   "숫자는 파일에서 실제로 확인한 것만 말하고, 모르면 모른다고 합니다. 과장하지 않습니다.",
 ].join("\n");
 
@@ -156,14 +156,14 @@ const CURSOR_RULES = {
     "이 폴더는 프로젝트의 작업용 복사본입니다. 파일을 만들고 고치면, 답이 끝난 뒤 사용자가 파일마다 승인한 것만 실제 프로젝트에 적용됩니다. 무엇을 왜 바꿨는지 짧게 정리해 주세요.",
     "사용자는 이 복사본이 아니라 실제 프로젝트 폴더에서 일합니다(터미널도 거기서 열림). 실제 폴더 경로는 메시지 끝 [MakerHub 작업 폴더]에 있습니다. 파일 안의 경로와 사용자에게 주는 명령에는 이 복사본 경로(cursor-shadow)를 쓰지 않습니다. 프로젝트 안 파일은 상대 경로로 쓰고, 전체 경로가 꼭 필요하면 실제 폴더 경로를 씁니다.",
     "프로젝트 바깥 폴더(다른 프로젝트의 node_modules 등)를 실행에 필요한 파일로 가리키지 않습니다. 필요한 파일은 프로젝트 안에 두도록 합니다.",
-    "내장 셸 도구는 쓰지 않습니다(막혀 있음). 명령은 MCP 서버 makerhub의 terminal_run으로 실행합니다(Windows PowerShell). 부를 때마다 사용자가 승인 카드로 허락하고, 실제 프로젝트 폴더에서 MakerHub 에이전트 터미널 탭으로 실행되어 사용자 화면에 보입니다. 결과(출력, 성공/실패)를 보고 이어서 일합니다. 서버를 켜는 명령은 wait를 10~20초로 짧게 주고, 계속 도는 서버의 출력은 terminal_read로 봅니다. 이 PC는 PowerShell 스크립트 실행이 막혀 있을 수 있으니 npm·npx·yarn은 npm.cmd·npx.cmd·yarn.cmd로 부릅니다.",
+    "내장 셸 도구는 쓰지 않습니다(막혀 있음). 명령은 MCP 서버 makerhub의 terminal_run으로 실행합니다(Windows PowerShell). 부를 때마다 사용자가 승인 카드로 허락하고, 실제 프로젝트 폴더에서 MakerHub 에이전트 터미널 탭으로 실행되어 사용자 화면에 보입니다. 결과(출력, 성공/실패)를 보고 이어서 일합니다. 사용자가 아직 승인하지 않았으면 '기다리는 중 (작업 번호)'가 돌아오니, 그때는 답을 끝내지 말고 terminal_wait에 그 번호를 넣어 결과가 나올 때까지 되풀이해 부릅니다. 서버를 켜는 명령은 wait를 10~20초로 짧게 주고, 계속 도는 서버의 출력은 terminal_read로 봅니다. 이 PC는 PowerShell 스크립트 실행이 막혀 있을 수 있으니 npm·npx·yarn은 npm.cmd·npx.cmd·yarn.cmd로 부릅니다.",
     "주의: terminal_run은 이 복사본이 아니라 실제 프로젝트 폴더에서 돕니다. 이번 답에서 만들거나 고친 파일은 답이 끝나고 사용자가 승인한 뒤에야 실제 폴더에 들어갑니다. 그래서 방금 고친 파일이 필요한 명령(빌드, 실행, 테스트)은 이번 답에서 실행하지 말고, 답 끝에 '승인한 뒤 실행해 보겠다'고 알린 뒤 다음 답에서 실행합니다.",
-    "제작 도구(플러그인)는 MCP 서버 makerhub의 plugin_list로 보고 plugin_call로 씁니다. plugin_call은 부를 때마다 사용자가 화면의 승인 카드로 허락해야 실행되고, 거절되면 실패로 돌아옵니다. 유료 도구는 부르기 전에 예상 비용과 입력을 말로 먼저 알리고, 승인한 입력 그대로만 실행됩니다.",
+    "제작 도구(플러그인)는 MCP 서버 makerhub의 plugin_list로 보고 plugin_call로 씁니다. plugin_call은 부를 때마다 사용자가 화면의 승인 카드로 허락해야 실행되고, 거절되면 실패로 돌아옵니다. 유료 도구는 부르기 전에 예상 비용과 입력을 말로 먼저 알리고, 승인한 입력 그대로만 실행됩니다. 승인이나 실행이 길면 '기다리는 중 (작업 번호)'가 돌아오니, 답을 끝내지 말고 plugin_wait에 그 번호를 넣어 결과가 나올 때까지 되풀이해 부릅니다.",
     "plugin_call 결과에는 상태, 메시지, 결과 파일의 전체 경로, 작은 그림이 옵니다. 결과 파일 경로를 답에 적어 사용자가 알 수 있게 합니다. 결과 파일은 플러그인 결과 폴더에 있고 읽을 수 있습니다.",
     "숫자는 파일에서 실제로 확인한 것만 말합니다.",
     "",
   ].join("\n"),
-  ".cursor/cli.json": JSON.stringify({ permissions: { allow: ["Mcp(makerhub:plugin_list)", "Mcp(makerhub:plugin_call)", "Mcp(makerhub:terminal_run)", "Mcp(makerhub:terminal_read)"], deny: ["Shell(*)"] } }, null, 2) + "\n",
+  ".cursor/cli.json": JSON.stringify({ permissions: { allow: ["Mcp(makerhub:plugin_list)", "Mcp(makerhub:plugin_call)", "Mcp(makerhub:plugin_wait)", "Mcp(makerhub:terminal_run)", "Mcp(makerhub:terminal_wait)", "Mcp(makerhub:terminal_read)"], deny: ["Shell(*)"] } }, null, 2) + "\n",
 };
 
 const ATTACH_MAX = 20 * 1024 * 1024;
@@ -658,7 +658,7 @@ export class AgentSession {
       this.writeCursorMcp();
       // 복사본·참고 폴더 복사본 경로 → 실제 경로 (고친 파일, 작업 과정 표시, 답 글에서 바꿈)
       this.cursorPairs = [[this.shadow.dir, this.dir], ...refShown.filter((r) => r.path !== r.dir).map((r) => [r.path, r.dir])];
-      sendText += `\n\n[MakerHub 작업 폴더]\n실제 프로젝트 폴더: ${this.dir}\n지금 작업하는 곳은 그 복사본입니다. 파일 안이나 명령에는 복사본 경로 대신 상대 경로나 실제 폴더 경로를 씁니다.`;
+      sendText += `\n\n[MakerHub 작업 폴더]\n실제 프로젝트 폴더: ${this.dir}\n지금 작업하는 곳은 그 복사본입니다. 파일 안이나 명령에는 복사본 경로 대신 상대 경로나 실제 폴더 경로를 씁니다.\n명령 실행: 내장 셸(shell) 도구는 막혀 있어 늘 실패합니다. 명령은 MCP 서버 makerhub의 terminal_run 도구로 실행합니다(사용자가 승인하면 실제 프로젝트 폴더의 MakerHub 터미널에서 돌고 출력이 돌아옴). "기다리는 중 (작업 번호)"가 오면 terminal_wait로(플러그인은 plugin_wait로) 결과가 나올 때까지 기다립니다. "터미널이 막혀 있다"며 사용자에게 붙여 넣으라고 하지 말고 terminal_run을 씁니다.`;
       if (this.cursorRejected?.length) {
         sendText = `[MakerHub 알림] 지난번 변경 중 사용자가 거절해서 적용되지 않고 원래대로 돌아간 파일: ${[...new Set(this.cursorRejected)].join(", ")}\n\n${sendText}`;
         this.cursorRejected = [];
@@ -760,7 +760,7 @@ export class AgentSession {
       "--include-partial-messages",
       "--permission-mode", "default",
       // terminal_run은 허브가 실행 직전에 승인 카드를 띄우므로 여기서는 묻지 않게 둡니다 (두 번 묻지 않게).
-      "--allowedTools", "Read,Glob,Grep,LS,mcp__makerhub__plugin_list,mcp__makerhub__terminal_run,mcp__makerhub__terminal_read",
+      "--allowedTools", "Read,Glob,Grep,LS,mcp__makerhub__plugin_list,mcp__makerhub__plugin_wait,mcp__makerhub__terminal_run,mcp__makerhub__terminal_wait,mcp__makerhub__terminal_read",
       "--disallowedTools", "Bash,BashOutput,KillShell,WebFetch,WebSearch,Task,NotebookEdit",
       "--permission-prompt-tool", "mcp__makerhub__approve",
       "--mcp-config", mcpConfig,
@@ -868,10 +868,10 @@ export class AgentSession {
       const inner = args.args ?? args.arguments ?? {};
       const isMcp = /^mcp/i.test(key);
       const detail = isMcp ? [args.toolName ?? args.name ?? "", inner.plugin, inner.tool].filter(Boolean).join(" · ") : args.path ?? args.pattern ?? args.globPattern ?? args.query ?? "";
-      const termTool = isMcp && /terminal_(run|read)/.test(String(args.toolName ?? args.name ?? ""));
+      const termTool = isMcp && String(args.toolName ?? args.name ?? "").match(/terminal_(run|read|wait)/);
       if (termTool) {
-        const run = /terminal_run/.test(String(args.toolName ?? args.name));
-        this.push({ kind: "tool", name: run ? "mcp__makerhub__terminal_run" : "mcp__makerhub__terminal_read", detail: run ? String(inner.command ?? "").slice(0, 300) : "" });
+        const run = termTool[1] === "run";
+        this.push({ kind: "tool", name: `mcp__makerhub__terminal_${termTool[1]}`, detail: run ? String(inner.command ?? "").slice(0, 300) : "" });
         return;
       }
       this.push({ kind: "tool", name: isMcp ? "플러그인 도구" : key.replace(/ToolCall$/, ""), detail: this.realPaths(detail) });
@@ -895,6 +895,7 @@ function toolDetail(name, input = {}) {
   if (name === "mcp__makerhub__plugin_call") return `${input.plugin ?? "?"} · ${input.tool ?? "?"}`;
   if (name === "mcp__makerhub__plugin_list") return "";
   if (name === "mcp__makerhub__terminal_run") return String(input.command ?? "").slice(0, 300);
+  if (name === "mcp__makerhub__terminal_wait" || name === "mcp__makerhub__plugin_wait") return "";
   if (name === "mcp__makerhub__terminal_read") return input.tab ? `터미널 ${input.tab}` : "";
   return input.file_path ?? input.path ?? input.pattern ?? input.notebook_path ?? input.command ?? "";
 }
