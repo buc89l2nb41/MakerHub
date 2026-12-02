@@ -213,10 +213,32 @@ function filePathOf(s) {
 }
 
 // `코드` 조각: 프로젝트 파일 경로면 누르면 왼쪽 탐색기에서 엽니다.
-function codeNode(text) {
+
+// 경로가 프로젝트에 실제로 있는지 (파일이면 "file", 폴더면 "dir", 없으면 null). 답이 오는 동안 같은 경로를 여러 번 물으므로 기억해 둡니다.
+const PATH_SEEN = new Map();
+function pathKind(rel) {
+  const key = `${P.data?.current?.dir ?? ""}|${rel}`;
+  const hit = PATH_SEEN.get(key);
+  if (hit && (hit.kind !== null || Date.now() - hit.at < 20000)) return hit.p;
+  const p = api(`/api/project/file?path=${encodeURIComponent(rel)}&meta=1`)
+    .then(() => "file")
+    .catch(() => api(`/api/project/dir?path=${encodeURIComponent(rel)}`).then(() => "dir", () => null))
+    .then((kind) => ((PATH_SEEN.get(key) ?? {}).kind = kind));
+  PATH_SEEN.set(key, { p, at: Date.now(), kind: undefined });
+  return p;
+}
+// 경로처럼 보이는 `코드`는 먼저 글자로 두고, 프로젝트에 실제로 있을 때만 링크로 바꿉니다.
+function fileCode(text, open, title) {
   const rel = filePathOf(text);
-  if (!rel) return h("code", {}, ...localLinkNodes(text));
-  return h("code", {}, h("a", { class: "file-link", href: "#", title: `탐색기에서 열기: ${rel}`, onclick: (e) => (e.preventDefault(), xReveal(rel)) }, text));
+  const code = h("code", {}, text);
+  if (!rel) return null;
+  pathKind(rel).then((kind) => {
+    if (kind) code.replaceChildren(h("a", { class: "file-link", href: "#", title: title ? title(rel) : "", onclick: (e) => (e.preventDefault(), open(rel)) }, text));
+  });
+  return code;
+}
+function codeNode(text) {
+  return fileCode(text, xReveal, (rel) => `탐색기에서 열기: ${rel}`) ?? h("code", {}, ...localLinkNodes(text));
 }
 
 async function decide(id, allow, remember = false) {
