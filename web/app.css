@@ -528,3 +528,7 @@ a.local-link { color: var(--accent, #4a8cff); text-decoration: underline; cursor
 a.file-link { color: var(--accent, #4a8cff); text-decoration: underline dotted; cursor: pointer; }
 /* 작업 과정이 길어도 줄이 눌리지 않고 상자 안에서 스크롤 */
 .ag-steps-body > * { flex: none; }
+/* 에이전트가 읽은 그림 */
+.ag-seen { border: 1px solid var(--line-2); border-radius: 6px; padding: 4px 8px 6px; font-size: 12px; }
+.ag-seen-head { color: var(--muted); margin-bottom: 4px; }
+.ag-seen .ag-thumbs img { max-height: 120px; }

@@ -168,6 +168,7 @@ const CURSOR_RULES = {
 
 const ATTACH_MAX = 20 * 1024 * 1024;
 const IMAGE_EXT = new Set([".png", ".jpg", ".jpeg", ".webp", ".gif"]);
+const SEEN_IMAGE_MAX = 10 * 1024 * 1024;
 
 // 터미널 명령 자동 승인을 켜도 계속 묻는 명령: 지우기·옮기기·덮어쓰기, git 기록 되돌리기·올리기, 배포, 전역 설치,
 // 프로세스 끄기, 관리자 권한·시스템 설정, 받은 글을 그대로 실행하기
@@ -393,6 +394,27 @@ export class AgentSession {
     if (buffer) writeFileSync(dst, buffer);
     else copyFileSync(from, dst);
     return { name: file, label: base, size, image: IMAGE_EXT.has(ext) };
+  }
+
+  // 에이전트가 읽은 그림을 사용자도 보게: 대화 첨부 보관함에 복사하고 "image" 기록을 남깁니다.
+  // 에이전트가 실제로 읽은 그림 파일만 (10MB까지, 같은 답에서 같은 파일은 한 번). 바깥 폴더(임시 폴더 등)도 이렇게만 보입니다.
+  showSeenImage(tool, file, base) {
+    try {
+      if (!/^read$/i.test(String(tool ?? "")) || !file) return;
+      const cands = [path.resolve(base ?? this.dir, String(file))];
+      const real = this.realPaths(cands[0]);
+      if (real !== cands[0]) cands.push(real);
+      const abs = cands.find((f) => existsSync(f) && statSync(f).isFile());
+      if (!abs || !IMAGE_EXT.has(path.extname(abs).toLowerCase())) return;
+      if (abs.toLowerCase().startsWith(path.resolve(this.attachDir).toLowerCase() + path.sep)) return; // 사용자가 붙인 그림은 이미 보임
+      const st = statSync(abs);
+      if (st.size > SEEN_IMAGE_MAX) return;
+      const key = `${abs.toLowerCase()}|${st.mtimeMs}`;
+      if ((this.seenImages ??= new Set()).has(key)) return;
+      this.seenImages.add(key);
+      const a = this.attach({ from: abs });
+      this.push({ kind: "image", name: a.name, label: a.label, from: this.realPaths(abs) });
+    } catch {}
   }
 
   attachPath(name) {
@@ -663,6 +685,7 @@ export class AgentSession {
 
   async send(engine, text, status, attachments = []) {
     if (this.child) throw new Error("에이전트가 답하는 중입니다.");
+    this.seenImages = new Set();
     if (this.approvals.size) throw new Error("승인을 기다리는 변경이 있습니다. 먼저 승인하거나 거절해 주세요.");
     text = String(text ?? "").trim();
     if (!text) throw new Error("보낼 말을 적어 주세요.");
@@ -865,7 +888,11 @@ export class AgentSession {
       return;
     }
     if (m.type === "assistant") {
-      for (const b of m.message?.content ?? []) if (b.type === "tool_use") this.push({ kind: "tool", name: b.name, detail: toolDetail(b.name, b.input) });
+      for (const b of m.message?.content ?? [])
+        if (b.type === "tool_use") {
+          this.push({ kind: "tool", name: b.name, detail: toolDetail(b.name, b.input) });
+          this.showSeenImage(b.name, b.input?.file_path, this.dir);
+        }
       return;
     }
     if (m.type === "user") {
@@ -912,6 +939,7 @@ export class AgentSession {
         return;
       }
       this.push({ kind: "tool", name: isMcp ? "플러그인 도구" : key.replace(/ToolCall$/, ""), detail: this.realPaths(detail) });
+      if (!isMcp) this.showSeenImage(key.replace(/ToolCall$/, ""), args.path, this._shadow?.dir ?? this.dir);
       return;
     }
     if (m.type === "result") {

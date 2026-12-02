@@ -242,7 +242,17 @@ function agentAppend(ev) {
     return;
   }
   if (ev.kind !== "turn") A.curText = null;
-  if (!["turn", "tool", "tool-error", "approval-result", "auto"].includes(ev.kind)) closeSteps(); // 승인 카드·알림이 끼면 다음 과정은 새 묶음으로
+  if (!["turn", "tool", "tool-error", "approval-result", "auto", "image"].includes(ev.kind)) closeSteps();
+  // 에이전트가 읽은 그림: 이어서 읽은 것끼리 한 줄에 모읍니다. 누르면 크게 열립니다.
+  if (ev.kind === "image") {
+    if (!A.seenBox?.isConnected || log.lastElementChild !== A.seenBox) {
+      A.seenThumbs = h("div", { class: "ag-thumbs" });
+      A.seenBox = h("div", { class: "ag-seen" }, h("div", { class: "ag-seen-head" }, "에이전트가 본 그림"), A.seenThumbs);
+      log.append(A.seenBox);
+    }
+    A.seenThumbs.append(h("a", { href: attachUrl(ev.name), target: "_blank", rel: "noopener", title: ev.from ?? ev.label }, h("img", { src: attachUrl(ev.name), alt: ev.label, loading: "lazy" })));
+    return;
+  } // 승인 카드·알림이 끼면 다음 과정은 새 묶음으로
   if (ev.kind === "turn") return;
   if (ev.kind === "user") {
     closeSteps();

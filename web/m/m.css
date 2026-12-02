@@ -202,3 +202,8 @@ html, body { width: 100%; max-width: 100%; overflow-x: hidden; overscroll-behavi
 .ag-files { font-size: 13px; word-break: break-all; }
 /* 작업 과정이 길어도 줄이 눌리지 않고 상자 안에서 스크롤 */
 .ag-steps-body > * { flex: none; }
+/* 에이전트가 읽은 그림 */
+.ag-seen { border: 1px solid var(--line-2); border-radius: 10px; padding: 6px 10px 8px; font-size: 12.5px; }
+.ag-seen-head { color: var(--muted); margin-bottom: 6px; }
+.ag-seen-row { display: flex; flex-wrap: wrap; gap: 6px; }
+.ag-seen-row img { max-width: calc(50% - 3px); max-height: 160px; border-radius: 6px; }

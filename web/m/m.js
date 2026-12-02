@@ -515,7 +515,18 @@ function addEvent(ev) {
   }
   if (ev.kind === "turn") return;
   A.cur = null;
-  if (!["turn", "tool", "tool-error", "approval-result", "auto"].includes(ev.kind)) closeSteps(); // 승인 카드·알림이 끼면 다음 과정은 새 묶음으로
+  if (!["turn", "tool", "tool-error", "approval-result", "auto", "image"].includes(ev.kind)) closeSteps(); // 승인 카드·알림이 끼면 다음 과정은 새 묶음으로
+  // 에이전트가 읽은 그림: 이어서 읽은 것끼리 한 묶음. 누르면 크게 열립니다.
+  if (ev.kind === "image") {
+    if (!A.seenBox?.isConnected || A.log.lastElementChild !== A.seenBox) {
+      A.seenThumbs = h("div", { class: "ag-seen-row" });
+      A.seenBox = h("div", { class: "ag-seen" }, h("div", { class: "ag-seen-head" }, "에이전트가 본 그림"), A.seenThumbs);
+      A.log.append(A.seenBox);
+    }
+    const src = `/api/agent/attach-file?name=${encodeURIComponent(ev.name)}`;
+    A.seenThumbs.append(h("a", { href: src, target: "_blank", rel: "noopener" }, h("img", { src, alt: ev.label, class: "ag-thumb", loading: "lazy" })));
+    return;
+  }
   if (ev.kind === "user") {
     closeSteps();
     A.turnStart = ev.t;
