@@ -169,6 +169,11 @@ const CURSOR_RULES = {
 const ATTACH_MAX = 20 * 1024 * 1024;
 const IMAGE_EXT = new Set([".png", ".jpg", ".jpeg", ".webp", ".gif"]);
 
+// 터미널 명령 자동 승인을 켜도 계속 묻는 명령: 지우기·옮기기·덮어쓰기, git 기록 되돌리기·올리기, 배포, 전역 설치,
+// 프로세스 끄기, 관리자 권한·시스템 설정, 받은 글을 그대로 실행하기
+export const RISKY_TERMINAL_CMD =
+  /\b(Remove-Item|ri|rm|rmdir|rd|del|erase|Move-Item|mv|move|mi|Rename-Item|ren|rni|Copy-Item|cp|copy|cpi|xcopy|robocopy|Set-Content|Add-Content|Clear-Content|Out-File|Clear-Item|Format-Volume|format|diskpart|Stop-Computer|Restart-Computer|shutdown|Stop-Process|kill|taskkill|Set-ExecutionPolicy|Invoke-Expression|iex|Start-Process|saps|runas|sudo|reg|bcdedit|netsh|icacls|takeown|attrib|winget|choco|scoop|setx|schtasks|sc)\b|\bgit\s+(push|reset|clean|checkout|restore|rebase|stash|branch\s+-D|rm)\b|\b(npm|pnpm|yarn)(\.cmd)?\s+(publish|unpublish|(install|i|add|uninstall|remove)\b.*\s(-g|--global)\b)|\s-rf?\b|\s-Force\b|\s-Recurse\b|\[(System\.)?IO\.File\]|(^|[^2=])>(?!\s*\$?null)/i;
+
 export class AgentSession {
   constructor(projectDir, hub) {
     this.dir = projectDir;
@@ -189,7 +194,7 @@ export class AgentSession {
 
   // 프로젝트마다: 지금 대화 번호와 "프로젝트 안 파일은 자동 승인" 설정
   writeState(current) {
-    writeFileSync(this.stateFile, JSON.stringify({ current, autoWrite: this.autoWrite === true }));
+    writeFileSync(this.stateFile, JSON.stringify({ current, autoWrite: this.autoWrite === true, autoRun: this.autoRun === true }));
   }
 
   // 파일 자동 승인: 프로젝트 안 파일 만들기·고치기·지우기를 묻지 않습니다. 지운 파일은 보관함에 남깁니다.
@@ -199,6 +204,15 @@ export class AgentSession {
       this.writeState(this.conv?.id ?? null);
     } catch {}
     return { autoWrite: this.autoWrite };
+  }
+
+  // 터미널 명령 자동 승인: terminal_run을 묻지 않고 실행합니다. RISKY_TERMINAL_CMD에 걸리는 명령은 계속 묻습니다.
+  setAutoRun(on) {
+    this.autoRun = on === true;
+    try {
+      this.writeState(this.conv?.id ?? null);
+    } catch {}
+    return { autoRun: this.autoRun };
   }
 
   get trashDir() {
@@ -257,6 +271,7 @@ export class AgentSession {
       const st = JSON.parse(readFileSync(this.stateFile, "utf8"));
       current = st.current;
       this.autoWrite = st.autoWrite === true;
+      this.autoRun = st.autoRun === true;
     } catch {}
     if (!current || !existsSync(path.join(this.convDir, `${current}.json`))) current = this.list()[0]?.id ?? null;
     if (current) this.open(current);
@@ -544,6 +559,7 @@ export class AgentSession {
       pending: [...this.approvals.keys()],
       refs: this.refs ?? [],
       autoWrite: this.autoWrite === true,
+      autoRun: this.autoRun === true,
     };
   }
 
@@ -566,6 +582,11 @@ export class AgentSession {
     const file = input?.file_path ?? input?.notebook_path;
     if (["Edit", "Write", "MultiEdit", "NotebookEdit"].includes(tool) && this.autoWritable(file)) {
       this.push({ kind: "auto", tool, file: path.resolve(this.dir, String(file)) });
+      return Promise.resolve(true);
+    }
+    // 터미널 명령은 자동 승인을 켜 두었고 위험한 명령이 아니면 묻지 않습니다.
+    if (tool === "terminal_run" && this.autoRun === true && input?.command && !RISKY_TERMINAL_CMD.test(String(input.command))) {
+      this.push({ kind: "auto", tool, command: String(input.command).slice(0, 500) });
       return Promise.resolve(true);
     }
     const id = randomBytes(6).toString("hex");

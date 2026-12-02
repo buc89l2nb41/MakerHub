@@ -162,6 +162,7 @@ function setupDialog(engines) {
     ),
     list,
     autoWriteBox(),
+    autoRunBox(),
     note,
     h("div", { class: "dlg-actions" }, recheck, h("span", { class: "grow" }), h("button", { onclick: finish }, "나중에 하기"), h("button", { class: "primary", onclick: finish }, "완료")),
   );
@@ -197,6 +198,36 @@ function autoWriteBox() {
       { class: "setup-main" },
       h("label", { class: "setup-name" }, box, " 파일 자동 승인", h("span", { class: "setup-badge" }, P.data.current.config?.name ?? "이 프로젝트")),
       h("p", { class: "msg" }, "켜면 에이전트가 이 프로젝트 폴더 안에서 파일을 만들고, 고치고, 지울 때 묻지 않고 바로 적용합니다. 지운 파일은 MakerHub 보관함(data/agent-trash)에 먼저 복사해 둡니다. 프로젝트 바깥 폴더, .makerhub·.git, 플러그인 실행은 계속 묻습니다."),
+      msg,
+    ),
+  );
+}
+
+// 설정 창의 "터미널 명령 자동 승인" (연 프로젝트마다 따로 기억)
+function autoRunBox() {
+  if ($("#workbench")?.hidden !== false || !P.data?.current) return null;
+  const box = h("input", { type: "checkbox" });
+  const msg = h("p", { class: "msg" });
+  api("/api/agent/state?after=999999999")
+    .then((s) => (box.checked = s.autoRun === true))
+    .catch(() => {});
+  box.addEventListener("change", async () => {
+    try {
+      box.checked = (await post("/api/agent/auto-run", { on: box.checked })).autoRun;
+      msg.textContent = box.checked ? "켰습니다. 이 프로젝트에서는 보통 명령을 묻지 않고 실행합니다." : "껐습니다. 명령을 실행할 때마다 묻습니다.";
+    } catch (e) {
+      box.checked = !box.checked;
+      msg.textContent = e.message;
+    }
+  });
+  return h(
+    "div",
+    { class: "setup-row setup-auto" },
+    h(
+      "div",
+      { class: "setup-main" },
+      h("label", { class: "setup-name" }, box, " 터미널 명령 자동 승인", h("span", { class: "setup-badge" }, P.data.current.config?.name ?? "이 프로젝트")),
+      h("p", { class: "msg" }, "켜면 에이전트가 터미널에서 명령(npm.cmd run dev 등)을 실행할 때 묻지 않고 바로 실행합니다. 지우기·옮기기·덮어쓰기, git push·reset 같은 되돌리기, 전역 설치, 프로그램 끄기, 관리자 권한 같은 위험한 명령은 계속 묻습니다."),
       msg,
     ),
   );
