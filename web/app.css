@@ -524,3 +524,7 @@ a.local-link { color: var(--accent, #4a8cff); text-decoration: underline; cursor
 .term-tab.agent .term-tab-name { color: var(--accent); }
 /* 프로그램이 돌고 있는 터미널 탭 */
 .term-tab.busy .term-tab-name::before { content: "●"; color: var(--ok, #4cc17f); margin-right: 4px; font-size: 9px; vertical-align: 1px; }
+/* 에이전트 답 속 프로젝트 파일 경로 · 플러그인 결과 파일 */
+a.file-link { color: var(--accent, #4a8cff); text-decoration: underline dotted; cursor: pointer; }
+/* 작업 과정이 길어도 줄이 눌리지 않고 상자 안에서 스크롤 */
+.ag-steps-body > * { flex: none; }

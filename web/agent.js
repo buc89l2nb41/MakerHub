@@ -84,7 +84,7 @@ function renderRich(el, text) {
     const p = h("div", { class: "ag-p" });
     for (const seg of part.replace(/^\n+|\n+$/g, "").split(/(`[^`\n]+`|\*\*[^*\n]+\*\*)/)) {
       if (!seg) continue;
-      if (seg.startsWith("`") && seg.endsWith("`")) p.append(h("code", {}, ...localLinkNodes(seg.slice(1, -1))));
+      if (seg.startsWith("`") && seg.endsWith("`")) p.append(codeNode(seg.slice(1, -1)));
       else if (seg.startsWith("**") && seg.endsWith("**")) p.append(h("b", {}, ...localLinkNodes(seg.slice(2, -2))));
       else p.append(...localLinkNodes(seg));
     }
@@ -135,7 +135,7 @@ function pluginResult(ev) {
     { class: `ag-plugin-result ${ev.state}` },
     h("div", { class: "ag-ap-head" }, h("b", {}, ev.state === "done" ? "결과" : ev.state === "cancelled" ? "취소됨" : "실패"), h("span", {}, `${ev.pluginName} · ${ev.tool}`), ev.state !== "done" ? h("span", { class: "msg" }, ev.message ?? "") : null),
     imgs.length ? h("div", { class: "ag-thumbs" }, imgs.map((f) => h("a", { href: url(f.name), target: "_blank", rel: "noopener" }, h("img", { src: url(f.name), alt: f.name, loading: "lazy" })))) : null,
-    others.length ? h("p", { class: "msg" }, others.map((f) => f.name).join(", ")) : null,
+    others.length ? h("p", { class: "msg ag-files" }, ...others.flatMap((f, i) => [i ? ", " : "", h("a", { class: "file-link", href: url(f.name), target: "_blank", rel: "noopener", title: "열기 (브라우저가 못 여는 파일은 내려받음)" }, f.name)])) : null,
   );
 }
 
@@ -198,6 +198,25 @@ function relPath(p) {
   const root = (P.data?.current?.dir ?? "").replace(/\\/g, "/").toLowerCase();
   const n = String(p).replace(/\\/g, "/");
   return root && n.toLowerCase().startsWith(root + "/") ? n.slice(root.length + 1) : n;
+}
+
+// 답 속 `코드` 가 이 프로젝트 안 파일·폴더 경로처럼 보이면 상대 경로를 돌려줍니다 (아니면 null).
+// 예: `public/fx/bonk.png`, `game.js`, `docs/a.md:12`, `D:\\MakerHub\\Bonkfire\\docs\\a.md`, `public/map`
+const FILE_LINK_EXT = /\.(js|mjs|cjs|ts|tsx|jsx|json|jsonl|md|txt|html?|css|png|jpe?g|gif|webp|svg|glb|gltf|fbx|obj|bin|wav|mp3|ogg|mp4|webm|py|ya?ml|toml|csv|ps1)$/i;
+function filePathOf(s) {
+  const raw = String(s).trim().replace(/:\d+(:\d+)?$/, "");
+  if (!raw || /\s/.test(raw) || /^[a-z][\w+.-]*:\/\//i.test(raw)) return null;
+  const rel = relPath(raw).replace(/\\/g, "/").replace(/^\.\//, "").replace(/\/$/, "");
+  if (!rel || /^[A-Za-z]:|^\//.test(rel) || rel.split("/").includes("..")) return null; // 프로젝트 바깥은 열 수 없음
+  if (!/^[\w.@\-가-힣]+(\/[\w.@\-가-힣]+)*$/.test(rel)) return null;
+  return FILE_LINK_EXT.test(rel) || rel.includes("/") ? rel : null;
+}
+
+// `코드` 조각: 프로젝트 파일 경로면 누르면 왼쪽 탐색기에서 엽니다.
+function codeNode(text) {
+  const rel = filePathOf(text);
+  if (!rel) return h("code", {}, ...localLinkNodes(text));
+  return h("code", {}, h("a", { class: "file-link", href: "#", title: `탐색기에서 열기: ${rel}`, onclick: (e) => (e.preventDefault(), xReveal(rel)) }, text));
 }
 
 async function decide(id, allow, remember = false) {

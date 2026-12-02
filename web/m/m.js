@@ -409,7 +409,7 @@ function rich(el, text) {
       const span = h("span", {});
       for (const seg of part.split(/(`[^`\n]+`|\*\*[^*\n]+\*\*)/)) {
         if (!seg) continue;
-        if (seg.startsWith("`") && seg.endsWith("`")) span.append(h("code", {}, ...mLocalLinks(seg.slice(1, -1))));
+        if (seg.startsWith("`") && seg.endsWith("`")) span.append(mCodeNode(seg.slice(1, -1)));
         else if (seg.startsWith("**") && seg.endsWith("**")) span.append(h("b", {}, ...mLocalLinks(seg.slice(2, -2))));
         else span.append(...mLocalLinks(seg));
       }
@@ -422,6 +422,41 @@ function relPath(p) {
   const root = (M.cur?.dir ?? "").replace(/\\/g, "/").toLowerCase();
   const n = String(p ?? "").replace(/\\/g, "/");
   return root && n.toLowerCase().startsWith(root + "/") ? n.slice(root.length + 1) : n;
+}
+
+// 답 속 `코드` 가 이 프로젝트 안 파일·폴더 경로처럼 보이면 상대 경로를 돌려줍니다 (아니면 null).
+// 예: `public/fx/bonk.png`, `game.js`, `docs/a.md:12`, `D:\\MakerHub\\Bonkfire\\docs\\a.md`, `public/map`
+const FILE_LINK_EXT = /\.(js|mjs|cjs|ts|tsx|jsx|json|jsonl|md|txt|html?|css|png|jpe?g|gif|webp|svg|glb|gltf|fbx|obj|bin|wav|mp3|ogg|mp4|webm|py|ya?ml|toml|csv|ps1)$/i;
+function filePathOf(s) {
+  const raw = String(s).trim().replace(/:\d+(:\d+)?$/, "");
+  if (!raw || /\s/.test(raw) || /^[a-z][\w+.-]*:\/\//i.test(raw)) return null;
+  const rel = relPath(raw).replace(/\\/g, "/").replace(/^\.\//, "").replace(/\/$/, "");
+  if (!rel || /^[A-Za-z]:|^\//.test(rel) || rel.split("/").includes("..")) return null; // 프로젝트 바깥은 열 수 없음
+  if (!/^[\w.@\-가-힣]+(\/[\w.@\-가-힣]+)*$/.test(rel)) return null;
+  return FILE_LINK_EXT.test(rel) || rel.includes("/") ? rel : null;
+}
+
+// `코드` 조각: 프로젝트 파일 경로면 누르면 [파일] 탭에서 엽니다.
+function mCodeNode(text) {
+  const rel = filePathOf(text);
+  if (!rel) return h("code", {}, ...mLocalLinks(text));
+  return h("code", {}, h("a", { class: "file-link", href: "#", onclick: (e) => (e.preventDefault(), openProjectPath(rel)) }, text));
+}
+async function openProjectPath(rel) {
+  try {
+    await api(`${fileUrl(rel)}&meta=1`);
+    M.file = rel;
+    M.dir = rel.split("/").slice(0, -1).join("/");
+  } catch {
+    try {
+      await api(`/api/project/dir?path=${encodeURIComponent(rel)}`);
+      M.file = null;
+      M.dir = rel;
+    } catch {
+      return alert(`프로젝트에서 ${rel} 을(를) 찾지 못했습니다. 아직 승인 전이거나, 지워졌거나, 다른 폴더 기준 경로일 수 있습니다.`);
+    }
+  }
+  showTab("files");
 }
 
 const STEP_LABEL = { mcp__makerhub__terminal_run: "명령 실행", mcp__makerhub__terminal_read: "터미널 출력 보기", mcp__makerhub__terminal_wait: "승인·결과 기다림", mcp__makerhub__plugin_wait: "승인·결과 기다림", mcp__makerhub__plugin_call: "플러그인 실행", mcp__makerhub__plugin_list: "플러그인 목록", Read: "읽음", read: "읽음", Glob: "파일 찾기", glob: "파일 찾기", Grep: "내용 찾기", grep: "내용 찾기", LS: "목록", ls: "목록", Edit: "고치기", MultiEdit: "여러 곳 고치기", Write: "쓰기" };
@@ -527,7 +562,19 @@ function addEvent(ev) {
   else if (ev.kind === "plugin-result") {
     const url = (name) => `/api/tools/${ev.plugin}/jobs/${ev.job}/file?name=${encodeURIComponent(name)}`;
     const imgs = (ev.files ?? []).filter((f) => f.type?.startsWith("image/")).slice(0, 4);
-    A.log.append(h("div", { class: "ag-ap" }, h("b", {}, ev.state === "done" ? "결과" : "실패"), h("span", {}, `${ev.pluginName} · ${ev.tool}${ev.state !== "done" ? " · " + (ev.message ?? "") : ""}`), ...imgs.map((f) => h("img", { src: url(f.name), alt: f.name, class: "ag-thumb" }))));
+    // 그림은 누르면 크게, 나머지 파일(.glb, .json 등)은 이름을 누르면 열거나 내려받습니다.
+    const others = (ev.files ?? []).filter((f) => !imgs.includes(f));
+    const link = (f, body) => h("a", { href: url(f.name), target: "_blank", rel: "noopener" }, body);
+    A.log.append(
+      h(
+        "div",
+        { class: "ag-ap" },
+        h("b", {}, ev.state === "done" ? "결과" : "실패"),
+        h("span", {}, `${ev.pluginName} · ${ev.tool}${ev.state !== "done" ? " · " + (ev.message ?? "") : ""}`),
+        ...imgs.map((f) => link(f, h("img", { src: url(f.name), alt: f.name, class: "ag-thumb" }))),
+        others.length ? h("div", { class: "ag-files" }, ...others.flatMap((f, i) => [i ? ", " : "", h("a", { class: "file-link", href: url(f.name), target: "_blank", rel: "noopener" }, f.name)])) : null,
+      ),
+    );
   } else if (ev.kind === "approval") {
     const inp = ev.input ?? {};
     const file = relPath(inp.file_path ?? inp.path ?? "");

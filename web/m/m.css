@@ -197,3 +197,8 @@ html, body { width: 100%; max-width: 100%; overflow-x: hidden; overscroll-behavi
 .ag-code-bar button { min-height: 34px; padding: 4px 12px; font-size: 13px; }
 /* 프로그램이 돌고 있는 터미널 탭 */
 .mt-tab.busy button:first-child::before { content: "●"; color: var(--ok); margin-right: 4px; font-size: 9px; vertical-align: 1px; }
+/* 에이전트 답 속 프로젝트 파일 경로 · 플러그인 결과 파일 */
+.file-link { color: var(--accent); text-decoration: underline dotted; }
+.ag-files { font-size: 13px; word-break: break-all; }
+/* 작업 과정이 길어도 줄이 눌리지 않고 상자 안에서 스크롤 */
+.ag-steps-body > * { flex: none; }

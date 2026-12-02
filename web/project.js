@@ -284,6 +284,33 @@ async function xToggle(p) {
   renderExplorer();
 }
 
+// 에이전트 답의 파일 경로를 누르면: 위 폴더들을 펼치고 그 파일을 엽니다. 폴더면 펼치기만 합니다.
+async function xReveal(rel) {
+  let kind = "file";
+  try {
+    await api(`${fileUrl(rel)}&meta=1`);
+  } catch {
+    try {
+      await xFetchDir(rel);
+      kind = "dir";
+    } catch {
+      return alert(`프로젝트에서 ${rel} 을(를) 찾지 못했습니다. 아직 승인 전이거나, 지워졌거나, 다른 폴더 기준 경로일 수 있습니다.`);
+    }
+  }
+  const parts = rel.split("/");
+  const upto = kind === "dir" ? parts.length : parts.length - 1;
+  for (let i = 1; i <= upto; i++) {
+    const d = parts.slice(0, i).join("/");
+    X.open.add(d);
+    if (!X.children.has(d)) await xFetchDir(d).catch(() => {});
+  }
+  if (kind === "dir") {
+    xSave();
+    renderExplorer();
+  } else xSelect(rel);
+  [...document.querySelectorAll("#x-tree .x-row")].find((r) => r.title === rel)?.scrollIntoView({ block: "nearest" });
+}
+
 function xSelect(p) {
   if (!confirmLeave()) return;
   X.edit = null;
