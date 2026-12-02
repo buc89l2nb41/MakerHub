@@ -194,7 +194,7 @@ export class AgentSession {
 
   // 프로젝트마다: 지금 대화 번호와 "프로젝트 안 파일은 자동 승인" 설정
   writeState(current) {
-    writeFileSync(this.stateFile, JSON.stringify({ current, autoWrite: this.autoWrite === true, autoRun: this.autoRun === true }));
+    writeFileSync(this.stateFile, JSON.stringify({ current, autoWrite: this.autoWrite === true, autoRun: this.autoRun === true, autoPlugin: this.autoPlugin === true }));
   }
 
   // 파일 자동 승인: 프로젝트 안 파일 만들기·고치기·지우기를 묻지 않습니다. 지운 파일은 보관함에 남깁니다.
@@ -213,6 +213,15 @@ export class AgentSession {
       this.writeState(this.conv?.id ?? null);
     } catch {}
     return { autoRun: this.autoRun };
+  }
+
+  // 플러그인 자동 승인: 무료 플러그인 도구(MapSmith 등)를 묻지 않고 실행합니다. 유료 도구는 계속 묻습니다.
+  setAutoPlugin(on) {
+    this.autoPlugin = on === true;
+    try {
+      this.writeState(this.conv?.id ?? null);
+    } catch {}
+    return { autoPlugin: this.autoPlugin };
   }
 
   get trashDir() {
@@ -272,6 +281,7 @@ export class AgentSession {
       current = st.current;
       this.autoWrite = st.autoWrite === true;
       this.autoRun = st.autoRun === true;
+      this.autoPlugin = st.autoPlugin === true;
     } catch {}
     if (!current || !existsSync(path.join(this.convDir, `${current}.json`))) current = this.list()[0]?.id ?? null;
     if (current) this.open(current);
@@ -560,6 +570,7 @@ export class AgentSession {
       refs: this.refs ?? [],
       autoWrite: this.autoWrite === true,
       autoRun: this.autoRun === true,
+      autoPlugin: this.autoPlugin === true,
     };
   }
 
@@ -622,6 +633,11 @@ export class AgentSession {
 
   // 플러그인 도구 승인 (허브가 approval-request에서 부름). info = { key, paid, ... }
   async approvePluginCall(input, info) {
+    // 자동 승인을 켜 두었으면 무료 도구는 묻지 않습니다 (유료는 늘 사람이 승인).
+    if (!info.paid && this.autoPlugin === true) {
+      this.push({ kind: "auto", tool: "plugin", plugin: `${info.pluginName} · ${info.toolTitle}` });
+      return true;
+    }
     if (!info.paid && this.allowedPluginTools?.has(info.key)) {
       this.push({ kind: "info", text: `${info.pluginName} · ${info.toolTitle}: 이 대화에서 계속 허락한 도구라 바로 실행합니다.` });
       return true;

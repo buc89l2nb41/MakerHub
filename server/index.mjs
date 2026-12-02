@@ -1191,6 +1191,10 @@ async function handler(req, res, remote = null) {
         const { on } = await body(req);
         return send(res, 200, s.setAutoRun(on === true));
       }
+      if (req.method === "POST" && url.pathname === "/api/agent/auto-plugin") {
+        const { on } = await body(req);
+        return send(res, 200, s.setAutoPlugin(on === true));
+      }
       if (req.method === "POST" && url.pathname === "/api/agent/decide") {
         const { id, allow, remember } = await body(req);
         s.decide(String(id), allow === true, remember === true);

@@ -209,7 +209,7 @@ function renderAgent() {
   };
   const photo = h("button", { title: "사진 붙이기", onclick: () => picker.click() }, "📎");
   const newBtn = h("button", {}, "새 대화");
-  const setBtn = h("button", { title: "에이전트 설정 (파일·명령 자동 승인)", onclick: () => renderAgentSettings() }, "설정");
+  const setBtn = h("button", { title: "에이전트 설정 (파일·명령·플러그인 자동 승인)", onclick: () => renderAgentSettings() }, "설정");
   const model = h("select", { class: "m-model" });
   const convSel = h("select", { class: "m-model" });
   convSel.onchange = async () => {
@@ -491,6 +491,10 @@ function addEvent(ev) {
     const label = `${STEP_LABEL[ev.name] ?? ev.name} ${relPath(ev.detail)}`.trim();
     A.lastStep = label;
     addStep(h("div", { class: "ag-tool" }, label), label);
+  } else if (ev.kind === "auto" && ev.tool === "plugin") {
+    const label = `자동 승인 · 플러그인 ${ev.plugin ?? ""}`;
+    A.lastStep = label;
+    addStep(h("div", { class: "ag-tool auto" }, label), label);
   } else if (ev.kind === "auto" && ev.tool === "terminal_run") {
     const label = `자동 승인 · 명령 ${ev.command ?? ""}`;
     A.lastStep = label;
@@ -721,11 +725,23 @@ async function renderAgentSettings() {
   const msg = h("p", { class: "msg" });
   const runBox = h("input", { type: "checkbox" });
   const runMsg = h("p", { class: "msg" });
+  const plugBox = h("input", { type: "checkbox" });
+  const plugMsg = h("p", { class: "msg" });
   try {
     const st = await api("/api/agent/state?after=999999999");
     box.checked = st.autoWrite === true;
     runBox.checked = st.autoRun === true;
+    plugBox.checked = st.autoPlugin === true;
   } catch {}
+  plugBox.addEventListener("change", async () => {
+    try {
+      plugBox.checked = (await post("/api/agent/auto-plugin", { on: plugBox.checked })).autoPlugin;
+      plugMsg.textContent = plugBox.checked ? "켰습니다. 이 프로젝트에서는 무료 플러그인 도구를 묻지 않고 실행합니다." : "껐습니다. 플러그인 도구를 실행할 때마다 묻습니다.";
+    } catch (e) {
+      plugBox.checked = !plugBox.checked;
+      plugMsg.textContent = e.message;
+    }
+  });
   runBox.addEventListener("change", async () => {
     try {
       runBox.checked = (await post("/api/agent/auto-run", { on: runBox.checked })).autoRun;
@@ -753,6 +769,9 @@ async function renderAgentSettings() {
     h("label", { class: "m-set-row" }, runBox, h("b", {}, "터미널 명령 자동 승인")),
     h("p", { class: "msg" }, "에이전트가 터미널에서 명령(npm.cmd run dev 등)을 실행할 때 묻지 않고 바로 실행합니다. 지우기·옮기기·덮어쓰기, git push·reset 같은 되돌리기, 전역 설치, 프로그램 끄기, 관리자 권한 같은 위험한 명령은 계속 묻습니다."),
     runMsg,
+    h("label", { class: "m-set-row" }, plugBox, h("b", {}, "플러그인 자동 승인")),
+    h("p", { class: "msg" }, "에이전트가 MapSmith 같은 무료 플러그인 도구를 부를 때 묻지 않고 바로 실행합니다. 돈이 드는(유료) 도구는 켜 두어도 계속 묻습니다."),
+    plugMsg,
     h("div", { class: "row" }, h("button", { class: "primary", onclick: () => renderAgent() }, "돌아가기")),
   );
 }

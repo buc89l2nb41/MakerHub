@@ -243,6 +243,10 @@ function agentAppend(ev) {
     const label = `${TOOL_LABEL[ev.name] ?? ev.name} ${relPath(ev.detail ?? "")}`.trim();
     A.lastStep = label;
     addStep(h("div", { class: "ag-tool", title: label }, h("span", { class: "ag-tool-name" }, TOOL_LABEL[ev.name] ?? ev.name), " ", h("span", {}, relPath(ev.detail ?? ""))), label);
+  } else if (ev.kind === "auto" && ev.tool === "plugin") {
+    const label = `자동 승인 · 플러그인 ${ev.plugin ?? ""}`;
+    A.lastStep = label;
+    addStep(h("div", { class: "ag-tool auto", title: label }, h("span", { class: "ag-tool-name" }, "자동 승인 · 플러그인"), " ", h("span", {}, ev.plugin ?? "")), label);
   } else if (ev.kind === "auto" && ev.tool === "terminal_run") {
     const label = `자동 승인 · 명령 ${ev.command ?? ""}`;
     A.lastStep = label;
