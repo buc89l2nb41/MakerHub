@@ -75,8 +75,8 @@ function renderWelcome(error) {
               recent.map((r) =>
                 h(
                   "li",
-                  { class: r.missing ? "missing" : "", title: r.missing ? `폴더가 없습니다: ${r.dir}` : r.dir, onclick: r.missing ? null : () => openProjectDir(r.dir).catch(fail) },
-                  h("span", { class: "w-name" }, r.name ?? "(폴더 없음)"),
+                  { title: r.dir, onclick: () => openProjectDir(r.dir).catch(fail) },
+                  h("span", { class: "w-name" }, r.name),
                   h("span", { class: "w-path" }, r.dir),
                 ),
               ),

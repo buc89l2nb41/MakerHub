@@ -98,7 +98,7 @@ async function showHome() {
   try {
     const d = await api("/api/projects");
     setNet(true);
-    const items = d.recent.filter((r) => !r.missing);
+    const items = d.recent;
     put(
       main,
       h("div", { class: "m-head" }, "최근 프로젝트"),

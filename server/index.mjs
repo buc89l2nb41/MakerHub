@@ -359,10 +359,15 @@ function rememberProject(dir) {
   projects.current = dir;
   writeJson(PROJECTS_FILE, projects);
 }
+// 지워진 폴더는 화면에서만 숨기고 기록은 남깁니다. 폴더가 돌아오면(휴지통, 외장 드라이브) 다시 보입니다.
+const recentDirs = () => projects.recent.filter((d) => existsSync(d));
 function projectView() {
   if (!projects.current) return null;
   try {
     const p = openProject(projects.current);
+    // 같은 경로의 폴더가 다른 내용으로 바뀌었으면 예전 대화와 자동 승인을 버리고 폴더에서 새로 읽습니다.
+    const key = path.resolve(p.dir);
+    if (agentSessions.get(key)?.replaced()) agentSessions.delete(key);
     return { ...p, assets: listAssets(p.dir) };
   } catch (e) {
     return { dir: projects.current, error: e.message };
@@ -378,12 +383,32 @@ function toolEnv(id) {
   return Object.fromEntries(Object.entries(v).filter(([, x]) => typeof x === "string" && x !== ""));
 }
 
+// 사람이 켜 둔 플러그인을 기억해서, 허브가 다시 켜질 때 같이 켭니다. 끄기를 누른 것만 잊습니다(허브가 꺼지면서 꺼진 것은 그대로 기억).
+// 에이전트가 쓰려고 잠깐 켠 것과 창이 뜨는 PC 프로그램(app)은 기억하지 않습니다.
+function rememberOn(m, on) {
+  const ids = new Set(settings.toolsOn ?? []);
+  if (ids.has(m.id) === on || (on && m.kind === "app")) return;
+  if (on) ids.add(m.id);
+  else ids.delete(m.id);
+  settings.toolsOn = [...ids];
+  writeJson(SETTINGS_FILE, settings);
+}
+function startRemembered() {
+  for (const id of settings.toolsOn ?? []) {
+    const t = tools.get(id);
+    if (!t) continue;
+    if (t.p.installed()) t.p.start();
+    else t.p.log("켜 둔 플러그인이지만 설치가 안 되어 있어 자동으로 켜지 않았습니다.");
+  }
+}
+
 // 도구 연결 끊기: 허브가 켠 것이면 끄고, 목록과 설정 파일에서 뺍니다. 도구 폴더는 건드리지 않습니다.
 async function removeTool(id) {
   const t = tools.get(id);
   if (!t) throw new Error("연결된 도구가 아닙니다.");
   if (t.p.state !== "external" && (t.p.child || t.p.pid)) await t.p.stop().catch(() => {});
   tools.delete(id);
+  rememberOn(t.m, false);
   const cfg = readJson(TOOLS_FILE, { tools: [] });
   cfg.tools = (cfg.tools ?? []).filter((d) => path.resolve(ROOT, d).toLowerCase() !== t.m.dir.toLowerCase());
   writeJson(TOOLS_FILE, cfg);
@@ -1230,11 +1255,11 @@ async function handler(req, res, remote = null) {
       return send(res, 200, { profiles: presets.profiles().map(pick), genres: presets.genres().map(pick), engines: presets.engines().map(pick) });
     }
     if (req.method === "GET" && url.pathname === "/api/projects") {
-      const recent = projects.recent.map((dir) => {
+      const recent = recentDirs().map((dir) => {
         try {
           return { dir, name: openProject(dir).config.name };
         } catch {
-          return { dir, name: null, missing: true };
+          return { dir, name: path.basename(dir) }; // 설정 파일이 깨진 폴더: 누르면 이유가 나옵니다
         }
       });
       return send(res, 200, { root: projects.root, recent, current: projectView() });
@@ -1347,6 +1372,8 @@ async function handler(req, res, remote = null) {
         const r = await t.p.call(tool, args, { meta: { "makerhub/job": job }, onProgress: (p) => t.p.log(`[${tool}] ${p.message ?? ""} ${p.progress}/${p.total ?? "?"}`, "hub") });
         return send(res, 200, { job, isError: Boolean(r.isError), result: r.structuredContent ?? null, text: r.content?.map((c) => c.text).join(" ") });
       }
+      if (action === "start" || action === "restart") rememberOn(t.m, true);
+      if (action === "stop") rememberOn(t.m, false);
       if (action === "start") t.p.start(); // 끝까지 기다리지 않고 상태로 알립니다.
       if (action === "install") t.p.install();
       if (action === "stop") await t.p.stop();
@@ -1450,13 +1477,10 @@ export async function shutdownHub() {
 
 loadTools();
 // 허브가 갑자기 꺼졌다면 그때 켠 도구가 남아 있을 수 있습니다. 응답하면 다시 맡습니다.
-for (const [id, pid] of Object.entries(pids)) {
+const adopting = Object.entries(pids).map(async ([id, pid]) => {
   const t = tools.get(id);
-  if (!t) continue;
-  t.p.adopt(pid).then((ok) => {
-    if (!ok) t.p.onPid(null);
-  });
-}
+  if (t && !(await t.p.adopt(pid))) t.p.onPid(null);
+});
 
 export const ready = new Promise((resolve, reject) => {
   server.on("error", (e) => {
@@ -1471,6 +1495,7 @@ export const ready = new Promise((resolve, reject) => {
     for (const e of loadErrors) console.log(`  - ${e.dir}: ${e.error}`);
     if (PARENT_PIPE) console.log(`MAKERHUB_READY http://${HOST}:${PORT}/`); // 앱이 이 줄을 기다립니다
     resolve({ port: PORT, url: `http://${HOST}:${PORT}/` });
+    Promise.allSettled(adopting).then(() => !shuttingDown && startRemembered());
     // 휴대폰 연결을 켜 둔 채 껐다면 다시 엽니다 (Tailscale이 꺼져 있으면 이유만 남김).
     if (remoteAccess.conf.enabled)
       remoteAccess

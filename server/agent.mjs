@@ -197,7 +197,20 @@ export class AgentSession {
 
   // 프로젝트마다: 지금 대화 번호와 "프로젝트 안 파일은 자동 승인" 설정
   writeState(current) {
-    writeFileSync(this.stateFile, JSON.stringify({ current, autoWrite: this.autoWrite === true, autoRun: this.autoRun === true, autoPlugin: this.autoPlugin === true }));
+    const text = JSON.stringify({ current, autoWrite: this.autoWrite === true, autoRun: this.autoRun === true, autoPlugin: this.autoPlugin === true });
+    writeFileSync(this.stateFile, text);
+    this.stateText = text;
+  }
+
+  // 폴더가 지워졌다가 다른 내용으로 채워졌는지: 마지막에 적은 state.json이 없거나 다르면 예전 폴더의 대화·자동 승인입니다.
+  // 일하는 중이면 끊지 않습니다.
+  replaced() {
+    if (!this.stateText || this.child || this.starting || this.approvals.size || this.queue?.length) return false;
+    try {
+      return readFileSync(this.stateFile, "utf8") !== this.stateText;
+    } catch (e) {
+      return e.code === "ENOENT";
+    }
   }
 
   // 파일 자동 승인: 프로젝트 안 파일 만들기·고치기·지우기를 묻지 않습니다. 지운 파일은 보관함에 남깁니다.

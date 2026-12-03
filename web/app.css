@@ -70,7 +70,6 @@ input:focus, select:focus, textarea:focus { outline: 1px solid var(--accent); ou
 .w-recent ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
 .w-recent li { display: flex; align-items: baseline; gap: 12px; padding: 6px 8px; margin: 0 -8px; border-radius: 5px; cursor: pointer; min-width: 0; }
 .w-recent li:hover { background: var(--hover); }
-.w-recent li.missing { cursor: default; opacity: .5; }
 .w-name { color: var(--accent); flex: none; }
 .w-path { color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; flex: 1; min-width: 0; }
 .w-empty { color: var(--muted); margin: 0; }
