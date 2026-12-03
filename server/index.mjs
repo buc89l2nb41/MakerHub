@@ -8,7 +8,7 @@ import { loadManifest } from "./manifest.mjs";
 import { ToolProcess } from "./procman.mjs";
 import { McpPluginProcess } from "./mcpplugin.mjs";
 import { AppProcess } from "./appplugin.mjs";
-import { checkRequires } from "./sys.mjs";
+import { checkRequires, tryConnect } from "./sys.mjs";
 import os from "node:os";
 import { newSecret } from "./approval.mjs";
 import { JobRunner } from "./jobs.mjs";
@@ -18,7 +18,7 @@ import { TerminalSession } from "./terminal.mjs";
 import { PtySession, ptyAvailable, ptyLoadError } from "./pty.mjs";
 import { tailscaleStatus, tailscaleLogin, openPage, loadCatalog } from "./setup.mjs";
 import { RemoteAccess } from "./remote.mjs";
-import { StaticPreview, findLocalUrls, proxyHttp, proxyUpgrade } from "./preview.mjs";
+import { StaticPreview, findLocalUrls, isThisPc, proxyHttp, proxyUpgrade } from "./preview.mjs";
 import { randomBytes, createHash } from "node:crypto";
 import { createPresets, createProject, gitInit, openProject, listAssets, listToolOutputs, importOutput, listDir, fileInfo, gitStatus, saveTextFile } from "./projects.mjs";
 
@@ -54,11 +54,11 @@ function ptyTabList(dir) {
 }
 // ---------- 열 수 있는 주소 (Cursor처럼: 터미널에 나온 localhost 주소를 눌러서 봄) ----------
 // 터미널 출력에서 http://localhost:포트 주소를 모아 둡니다. PC는 아무 localhost 주소나 볼 수 있지만,
-// 휴대폰 미리보기 통로는 여기 모인 포트(와 HTML 파일 보기 서버)만 엽니다. 허브 자신의 포트는 넣지 않습니다.
+// 휴대폰은 여기 모인 주소를 목록으로 보고, 브라우저 탭에 직접 친 주소도 엽니다. 허브 자신의 포트는 열지 않습니다.
 const seenUrls = new Map(); // 폴더 → Map(포트 → { url, from, at })
 const staticViews = new Map(); // 폴더 → StaticPreview (HTML 파일을 화면으로 보기)
 function hubPorts() {
-  return new Set([PORT, remoteAccess?.bind?.port, remoteAccess?.previewPort].filter(Boolean).map(Number));
+  return new Set([PORT, remoteAccess?.bind?.port].filter(Boolean).map(Number));
 }
 function noteUrl(dir, url, from) {
   let u;
@@ -80,13 +80,21 @@ function urlList(dir) {
   const m = seenUrls.get(path.resolve(dir));
   return m ? [...m.values()].reverse() : [];
 }
-// 휴대폰 통로가 열어도 되는 포트인지 (어느 프로젝트에서든 터미널에 나왔거나, HTML 보기 서버)
-function phoneTarget(port) {
-  port = Number(port);
-  if (!port || hubPorts().has(port)) return null;
-  for (const m of seenUrls.values()) if (m.has(port)) return m.get(port).url;
-  for (const s of staticViews.values()) if (s.port === port) return `http://127.0.0.1:${port}/`;
-  return null;
+// 휴대폰에서 PC 주소 열기: 그 포트의 통로를 열고 통로 포트와 경로를 돌려줍니다.
+const phoneTargets = new Map(); // PC 포트 → 주소
+async function openForPhone(raw) {
+  let u;
+  try {
+    u = new URL(String(raw).replace("0.0.0.0", "localhost"));
+  } catch {}
+  if (!u || u.protocol !== "http:" || !isThisPc(u.hostname)) throw new Error("이 PC의 주소(http://localhost:포트)만 열 수 있습니다.");
+  const port = Number(u.port || 80);
+  if (hubPorts().has(port)) throw new Error("MakerHub 자신의 주소는 열 수 없습니다.");
+  // 예전 링크의 주소에 없으면, 같은 포트가 떠 있는 이 PC의 다른 주소로 엽니다 (localhost ↔ Tailscale IP).
+  const hosts = [u.hostname, "localhost", remoteAccess.bind?.ip].filter(Boolean);
+  const up = await Promise.all(hosts.map((x) => tryConnect(x.replace(/[[\]]/g, ""), port)));
+  phoneTargets.set(port, `http://${hosts[Math.max(0, up.indexOf(true))]}:${port}`);
+  return { port: await remoteAccess.openGate(port), path: u.pathname + u.search + u.hash };
 }
 async function staticView(dir, file) {
   const key = path.resolve(dir);
@@ -114,7 +122,7 @@ function ptySession(dir, tab = 1) {
       tail = (tail + d).slice(-4000);
       const found = findLocalUrls(tail);
       if (!found.length) return;
-      for (const u of found) noteUrl(key, u, `터미널 ${ptyTabList(key).indexOf(n) + 1}`);
+      for (const u of found.reverse()) noteUrl(key, u, `터미널 ${ptyTabList(key).indexOf(n) + 1}`);
       tail = tail.slice(-200); // 같은 주소를 계속 다시 모으지 않게
     };
     ptySessions.set(k, t);
@@ -951,7 +959,7 @@ async function handler(req, res, remote = null) {
     // PC의 기본 브라우저로 이 PC의 주소 열기 (미리보기의 [브라우저로 열기])
     if (req.method === "POST" && url.pathname === "/api/open-url") {
       const { url: u } = await body(req);
-      if (typeof u !== "string" || !/^https?:\/\/(localhost|127\.0\.0\.1|\[::1\]):\d{2,5}(\/[\w\-./%~?=#]*)?$/i.test(u)) return send(res, 400, { error: "이 PC의 주소만 열 수 있습니다." });
+      if (typeof u !== "string" || !/^https?:\/\/(localhost|\[::1\]|[\d.]+):\d{2,5}(\/[\w\-./%~?=#]*)?$/i.test(u) || !URL.canParse(u) || !isThisPc(new URL(u).hostname)) return send(res, 400, { error: "이 PC의 주소만 열 수 있습니다." });
       spawn("explorer.exe", [u], { windowsHide: true, detached: true, stdio: "ignore" }).unref();
       return send(res, 200, { ok: true });
     }
@@ -959,12 +967,12 @@ async function handler(req, res, remote = null) {
     // ---------- 열 수 있는 주소 / HTML 파일 보기 ----------
     if (url.pathname.startsWith("/api/preview/")) {
       if (!projects.current) return send(res, 400, { error: "먼저 프로젝트를 열어 주세요." });
-      if (req.method === "GET" && url.pathname === "/api/preview/urls") return send(res, 200, { urls: urlList(projects.current), phonePort: remoteAccess.previewPort ?? null });
+      if (req.method === "GET" && url.pathname === "/api/preview/urls") return send(res, 200, { urls: urlList(projects.current) });
       if (req.method === "POST" && url.pathname === "/api/preview/html") {
         const { file } = await body(req);
-        const r = await staticView(projects.current, file);
-        return send(res, 200, { ...r, phonePort: remoteAccess.previewPort ?? null });
+        return send(res, 200, await staticView(projects.current, file));
       }
+      if (req.method === "POST" && url.pathname === "/api/preview/open") return send(res, 200, await openForPhone((await body(req)).url));
       return send(res, 404, { error: "없는 주소입니다." });
     }
 
@@ -1124,9 +1132,9 @@ async function handler(req, res, remote = null) {
       if (req.method === "POST" && url.pathname === "/api/agent/send") {
         const { engine, text, attachments } = await body(req, 200000);
         const eng = engine === "cursor" ? "cursor" : "claude";
-        // 일하는 중이거나 승인 카드가 남아 있으면 대기열에 넣었다가 끝나면 보냅니다.
-        if (s.child || s.approvals.size || s.queue?.length) return send(res, 200, { ok: true, queued: s.enqueue(eng, text, attachments).id, queue: s.queueView() });
-        await s.send(eng, text, await engineStatus(), attachments);
+        // 일하는 중이거나, 막 보내는 중이거나, 승인 카드가 남아 있으면 대기열에 넣었다가 끝나면 보냅니다.
+        if (s.child || s.starting || s.approvals.size || s.queue?.length) return send(res, 200, { ok: true, queued: s.enqueue(eng, text, attachments).id, queue: s.queueView() });
+        await s.startSend(eng, text, attachments);
         return send(res, 200, { ok: true });
       }
       // 그림·파일 붙이기: 내용을 그대로 보냄 (?name=파일이름). 휴대폰에서도 됩니다.
@@ -1380,29 +1388,10 @@ const remoteAccess = new RemoteAccess({
   devicesFile: path.join(DATA, "remote-devices.json"),
   port: Number(process.env.MAKERHUB_REMOTE_PORT ?? 8775),
 });
-// 휴대폰 미리보기 통로: http://<Tailscale 주소>:<통로 포트>/?__mh_port=5173&__mh_path=/ 로 열면
-// 그 포트를 쿠키에 적고, 그 뒤 요청은 PC의 localhost:5173으로 그대로 전달합니다.
-// 터미널에 나온 포트와 HTML 보기 서버만 열 수 있고, 허브 자신의 포트는 열 수 없습니다.
-const PICK_FIRST = "<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><body style='font:16px sans-serif;background:#1e1e1e;color:#ccc;padding:24px'>열 주소가 정해지지 않았습니다. MakerHub 휴대폰 화면의 터미널이나 에이전트 답에 나온 주소의 [열기]를 눌러 주세요.";
-const portCookie = (req) => Number(/(?:^|;\s*)mh_port=(\d{2,5})/.exec(req.headers.cookie ?? "")?.[1] ?? 0);
+// 휴대폰 미리보기 통로로 온 요청을 PC의 그 주소로 그대로 전달합니다 (openForPhone이 연 포트만).
 remoteAccess.preview = {
-  http(req, res) {
-    const u = new URL(req.url, "http://x");
-    const want = u.searchParams.get("__mh_port");
-    if (want) {
-      if (!phoneTarget(want)) return res.writeHead(403, { "content-type": "text/plain; charset=utf-8" }).end("PC 터미널에 나온 주소만 열 수 있습니다.");
-      const to = u.searchParams.get("__mh_path") || "/";
-      return res.writeHead(302, { "set-cookie": `mh_port=${Number(want)}; Path=/; HttpOnly; SameSite=Lax`, location: to.startsWith("/") && !to.startsWith("//") ? to : "/", "cache-control": "no-store" }).end();
-    }
-    const target = phoneTarget(portCookie(req));
-    if (!target) return res.writeHead(503, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" }).end(PICK_FIRST);
-    proxyHttp(target, req, res);
-  },
-  upgrade(req, socket, head) {
-    const target = phoneTarget(portCookie(req));
-    if (!target) return socket.destroy();
-    proxyUpgrade(target, req, socket, head);
-  },
+  http: (port, req, res) => proxyHttp(phoneTargets.get(port), req, res),
+  upgrade: (port, req, socket, head) => proxyUpgrade(phoneTargets.get(port), req, socket, head),
 };
 
 let shuttingDown = false;

@@ -4,7 +4,7 @@ import { execFile, execFileSync } from "node:child_process";
 
 const IS_WIN = process.platform === "win32";
 
-function tryConnect(host, port, timeoutMs = 400) {
+export function tryConnect(host, port, timeoutMs = 400) {
   return new Promise((resolve) => {
     const sock = net.connect({ host, port });
     const done = (v) => {

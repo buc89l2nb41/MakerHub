@@ -40,7 +40,7 @@ const ALLOW = [
   ["POST", /^\/api\/agent\/refs$/], // 참고 폴더 (시스템 폴더 등은 허브가 막음)
   ["GET", /^\/api\/fs\/dirs$/], // PC 폴더 이름 둘러보기 (파일 내용은 안 줌)
   ["GET", /^\/api\/preview\/urls$/], // 터미널에 나온 주소 (화면은 따로 연 미리보기 통로로)
-  ["POST", /^\/api\/preview\/html$/], // HTML 파일을 화면으로 보기
+  ["POST", /^\/api\/preview\/(html|open)$/], // HTML 파일을 화면으로 보기, 브라우저 탭에서 주소 열기
   ["GET", /^\/api\/pty\/(info|tabs|stream)$/], // 터미널 보기
   ["POST", /^\/api\/pty\/(new|close|input|resize|restart|run)$/], // 터미널 치기
 ];
@@ -61,11 +61,11 @@ export class RemoteAccess {
     this.allowed = this.loadAllowed(); // [{ id, name, os, added, lastSeen }]
     this.pair = null; // { hash, expires } QR 번호
     this.fails = []; // 틀린 QR 번호 시각
-    // 미리보기 통로: 같은 Tailscale 주소의 다음 포트. 게임 코드가 허브 화면과 다른 주소(origin)에서 돌게 해서
-    // 허브의 승인·설정 API를 부를 수 없게 합니다. { http(req, res), upgrade(req, socket, head) }는 index.mjs가 넣습니다.
+    // 미리보기 통로: PC의 주소(포트)마다 통로를 하나씩 엽니다. 통로마다 포트가 달라서 화면끼리 주소·저장값·캐시가 섞이지 않고,
+    // 허브 화면과도 주소(origin)가 달라 게임 코드가 허브의 승인·설정 API를 부를 수 없습니다.
+    // { http(port, req, res), upgrade(port, req, socket, head) }는 index.mjs가 넣습니다.
     this.preview = null;
-    this.previewServer = null;
-    this.previewPort = null;
+    this.gates = new Map(); // PC 포트 → Promise<{ srv, port }>
   }
 
   // 허락한 기기인지 (미리보기 통로용)
@@ -74,15 +74,26 @@ export class RemoteAccess {
     return peer && this.allowed.some((a) => a.id === peer.id) ? peer : null;
   }
 
-  async startPreview(ip, name, port) {
-    if (!this.preview) return;
-    const hosts = [`${ip}:${port}`, ...(name ? [`${name}:${port}`] : [])];
-    const okHost = (req) => hosts.includes(String(req.headers.host ?? ""));
+  // PC의 포트 하나를 휴대폰에 보여 주는 통로. 같은 PC 포트는 늘 같은 통로 포트를 씁니다(게임 저장값 유지).
+  async openGate(target) {
+    if (!this.bind || !this.preview) throw new Error("휴대폰 연결이 꺼져 있습니다.");
+    if (!this.gates.has(target)) {
+      const g = this.startGate(target);
+      this.gates.set(target, g);
+      g.catch(() => this.gates.delete(target));
+    }
+    return (await this.gates.get(target)).port;
+  }
+
+  async startGate(target) {
+    const { ip, name } = this.bind;
+    let port = 0;
+    const okHost = (req) => [ip, name].some((x) => x && req.headers.host === `${x}:${port}`);
     const srv = http.createServer(async (req, res) => {
       try {
         if (!okHost(req)) return res.writeHead(403, { "content-type": "text/plain; charset=utf-8" }).end("허용되지 않은 주소입니다.");
         if (!(await this.allowedPeer(req))) return res.writeHead(401, { "content-type": "text/plain; charset=utf-8" }).end("허락되지 않은 기기입니다. PC의 MakerHub [휴대폰] 창에서 이 기기를 체크해 주세요.");
-        this.preview.http(req, res);
+        this.preview.http(target, req, res);
       } catch (e) {
         if (!res.headersSent) res.writeHead(500, { "content-type": "text/plain; charset=utf-8" });
         res.end(String(e.message));
@@ -91,21 +102,19 @@ export class RemoteAccess {
     srv.on("upgrade", async (req, socket, head) => {
       try {
         if (!okHost(req) || !(await this.allowedPeer(req))) return socket.destroy();
-        this.preview.upgrade(req, socket, head);
+        this.preview.upgrade(target, req, socket, head);
       } catch {
         socket.destroy();
       }
     });
-    try {
-      await new Promise((resolve, reject) => {
+    const listen = (p) =>
+      new Promise((resolve, reject) => {
         srv.once("error", reject);
-        srv.listen(port, ip, resolve);
+        srv.listen(p, ip, () => (srv.off("error", reject), resolve()));
       });
-      this.previewServer = srv;
-      this.previewPort = port;
-    } catch (e) {
-      this.previewError = `미리보기 통로(${port})를 열지 못했습니다: ${e.message}`;
-    }
+    await listen(20000 + (target % 40000)).catch(() => listen(0)); // 이미 쓰는 포트면 빈 포트로
+    port = srv.address().port;
+    return { srv, port };
   }
 
   get conf() {
@@ -188,19 +197,18 @@ export class RemoteAccess {
     server.on("error", (e) => (this.error = e.message));
     this.server = server;
     this.bind = { ip, name, port };
-    await this.startPreview(ip, name, Number(process.env.MAKERHUB_REMOTE_PREVIEW_PORT) || port + 1);
   }
 
   async stop() {
     const s = this.server;
     this.server = null;
     this.bind = null;
-    const ps = this.previewServer;
-    this.previewServer = null;
-    this.previewPort = null;
-    if (ps) {
-      ps.closeAllConnections?.();
-      await new Promise((r) => ps.close(() => r()));
+    const gates = [...this.gates.values()];
+    this.gates.clear();
+    for (const g of gates) {
+      const { srv } = await g.catch(() => ({}));
+      srv?.close();
+      srv?.closeAllConnections();
     }
     if (s) await new Promise((r) => s.close(() => r()));
   }

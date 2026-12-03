@@ -71,6 +71,7 @@ $("#m-back").onclick = () => {
 
 // ---------- 허락되지 않은 기기 ----------
 function showNotAllowed(e) {
+  mbShow(false);
   title("MakerHub", false);
   $("#m-tabs").hidden = true;
   const again = h("button", { class: "primary", onclick: () => start() }, "다시 확인");
@@ -90,6 +91,7 @@ function showNotAllowed(e) {
 async function showHome() {
   M.view = "home";
   clearTimeout(M.timer);
+  mbShow(false);
   title("프로젝트", false);
   $("#m-tabs").hidden = true;
   put(main, h("p", { class: "msg" }, "불러오는 중…"));
@@ -139,12 +141,14 @@ function showTab(tab) {
   M.tab = tab;
   clearTimeout(M.timer);
   if (tab !== "term" && typeof mtermStop === "function") mtermStop();
+  mbShow(tab === "browser");
   $("#m-tabs").hidden = false;
   for (const b of document.querySelectorAll(".m-tabs button")) b.classList.toggle("on", b.dataset.tab === tab);
   title(M.cur?.config?.name ?? "프로젝트", true);
   if (tab === "agent") renderAgent();
   else if (tab === "files") renderFiles();
   else if (tab === "term") renderTerm();
+  else if (tab === "browser") renderBrowser();
   else renderTools();
 }
 for (const b of document.querySelectorAll(".m-tabs button")) b.onclick = () => showTab(b.dataset.tab);
@@ -239,15 +243,16 @@ function renderAgent() {
   };
   send.onclick = async () => {
     const text = box.value.trim();
-    if (!text || agentEls.sending) return;
+    if (!text) return;
     // 보내는 동안 친 글이 지워지지 않게, 입력칸은 보내기 전에 비웁니다.
-    agentEls.sending = true;
+    // 앞 메시지를 아직 보내는 중이어도 막지 않습니다. 허브가 대기열에 넣습니다.
     box.value = "";
     M.draft = "";
+    const files = attach;
+    attach = [];
+    drawChips();
     try {
-      const r = await post("/api/agent/send", { engine: M.engine, text, attachments: attach.map((x) => x.name) });
-      attach = [];
-      drawChips();
+      const r = await post("/api/agent/send", { engine: M.engine, text, attachments: files.map((x) => x.name) });
       if (r.queued) drawQueue(r.queue);
       else {
         M.refs = [];
@@ -258,9 +263,9 @@ function renderAgent() {
     } catch (e) {
       box.value = box.value.trim() ? `${text}\n${box.value}` : text;
       M.draft = box.value;
+      attach = [...files, ...attach];
+      drawChips();
       log.append(h("div", { class: "ag-note bad" }, e.message));
-    } finally {
-      agentEls.sending = false;
     }
   };
   box.addEventListener("input", () => {
@@ -743,7 +748,7 @@ async function renderFiles() {
       else if (meta.kind === "video") view = h("video", { src: fileUrl(M.file), controls: true, playsinline: true });
       else if (meta.kind === "audio") view = h("audio", { src: fileUrl(M.file), controls: true });
       else view = h("p", { class: "msg" }, "휴대폰에서 미리 볼 수 없는 파일입니다.");
-      const asPage = /\.html?$/i.test(M.file) ? h("button", { onclick: () => openOnPhone(post("/api/preview/html", { file: M.file }).then((r) => r.url)) }, "화면으로 보기") : null;
+      const asPage = /\.html?$/i.test(M.file) ? h("button", { onclick: () => openInBrowser(post("/api/preview/html", { file: M.file }).then((r) => r.url)) }, "화면으로 보기") : null;
       put(main, crumbs, h("div", { class: "m-file-bar" }, asPage, h("button", { onclick: () => toAgent(M.file) }, "에이전트에게 보내기")), view);
     } catch (e) {
       handleErr(e);

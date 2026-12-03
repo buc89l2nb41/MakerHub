@@ -4,8 +4,8 @@
 // app.js의 h, $, api, post를 씁니다.
 const PV = { url: null };
 
-// 이 PC 주소인지 (localhost, 127.0.0.1, [::1], 0.0.0.0 → localhost로 바꿔 엶)
-const LOCAL_URL_RE = /https?:\/\/(?:localhost|127\.0\.0\.1|\[::1\]|0\.0\.0\.0):\d{2,5}[^\s'"`<>)\]]*/gi;
+// 이 PC 주소인지 (localhost, 랜·Tailscale IP. 0.0.0.0은 localhost로 바꿔 엶)
+const LOCAL_URL_RE = /https?:\/\/(?:localhost|127\.0\.0\.1|\[::1\]|0\.0\.0\.0|10(?:\.\d+){3}|192\.168(?:\.\d+){2}|172\.(?:1[6-9]|2\d|3[01])(?:\.\d+){2}|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])(?:\.\d+){2}):\d{2,5}[^\s'"`<>)\]]*/gi;
 const cleanLocalUrl = (u) => String(u).replace("0.0.0.0", "localhost").replace(/[.,;:]+$/, "");
 
 function previewShow(show) {
@@ -54,6 +54,6 @@ $("#pv-external").addEventListener("click", async () => {
 $("#pv-url").addEventListener("keydown", (e) => {
   if (e.key !== "Enter") return;
   const v = e.target.value.trim();
-  if (!/^https?:\/\/(localhost|127\.0\.0\.1|\[::1\]|0\.0\.0\.0):\d+(\/|$)/i.test(v)) return alertErr(new Error("이 PC의 주소(http://localhost:포트 또는 http://127.0.0.1:포트)만 열 수 있습니다."));
+  if (v.search(LOCAL_URL_RE) !== 0) return alertErr(new Error("이 PC의 주소(http://localhost:포트 또는 http://127.0.0.1:포트)만 열 수 있습니다."));
   openBrowserView(v);
 });

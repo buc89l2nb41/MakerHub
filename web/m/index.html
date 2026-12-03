@@ -8,7 +8,7 @@
   <meta name="mobile-web-app-capable" content="yes">
   <title>MakerHub</title>
   <link rel="stylesheet" href="/vendor/xterm.css">
-  <link rel="stylesheet" href="m.css?v=25">
+  <link rel="stylesheet" href="m.css?v=26">
 </head>
 <body>
   <header class="m-top">
@@ -18,6 +18,7 @@
     <span id="m-net" class="m-net" title="연결 상태"></span>
   </header>
   <main id="m-main" class="m-main"><p class="msg" id="m-boot">불러오는 중…</p></main>
+  <section id="m-browser" class="mb" hidden></section>
   <script>
     // m.js가 실패해도 화면에 이유가 보이고, PC에도 기록되게 합니다.
     (function () {
@@ -47,12 +48,13 @@
     <button data-tab="files">파일</button>
     <button data-tab="tools">도구</button>
     <button data-tab="term">터미널</button>
+    <button data-tab="browser">브라우저</button>
   </nav>
   <script src="/vendor/xterm.js"></script>
   <script src="/vendor/addon-fit.js"></script>
   <script src="toolform.js?v=2"></script>
   <script src="mterm.js?v=6"></script>
-  <script src="mprev.js?v=2"></script>
-  <script src="m.js?v=38"></script>
+  <script src="mprev.js?v=4"></script>
+  <script src="m.js?v=40"></script>
 </body>
 </html>

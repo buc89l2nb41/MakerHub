@@ -568,14 +568,15 @@ function renderQueue(queue = []) {
 async function agentSend() {
   const box = $("#ag-input");
   const text = box.value.trim();
-  if (!text || A.sending) return;
+  if (!text) return;
   // 보내는 동안(Cursor는 몇 초 걸릴 수 있음) 친 글이 지워지지 않게, 입력칸은 보내기 전에 비웁니다.
-  A.sending = true;
+  // 앞 메시지를 아직 보내는 중이어도 막지 않습니다. 허브가 대기열에 넣습니다.
   box.value = "";
+  const files = A.attach;
+  A.attach = [];
+  renderAttach();
   try {
-    const r = await post("/api/agent/send", { engine: A.engine, text, attachments: A.attach.map((x) => x.name) });
-    A.attach = [];
-    renderAttach();
+    const r = await post("/api/agent/send", { engine: A.engine, text, attachments: files.map((x) => x.name) });
     if (r.queued) renderQueue(r.queue);
     else {
       A.refs = [];
@@ -588,10 +589,10 @@ async function agentSend() {
   } catch (e) {
     // 못 보냈으면 글을 되돌립니다 (그사이 친 글은 뒤에 붙임).
     box.value = box.value.trim() ? `${text}\n${box.value}` : text;
+    A.attach = [...files, ...A.attach];
+    renderAttach();
     $("#ag-log").append(h("div", { class: "ag-note bad" }, e.message));
     agentScrollBottom(true);
-  } finally {
-    A.sending = false;
   }
 }
 

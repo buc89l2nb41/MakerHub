@@ -112,6 +112,7 @@ const SYSTEM_PROMPT = [
   "파일을 읽는 것은 바로 됩니다. 파일을 고치거나 새로 쓰려면 Edit/Write를 쓰고, 사람이 화면에서 승인해야 적용됩니다. 거절되면 이유를 묻거나 다른 방법을 제안합니다.",
   "명령은 mcp__makerhub__terminal_run으로 실행합니다(이 PC는 Windows PowerShell, 프로젝트 폴더에서 시작). 부를 때마다 사용자가 승인 카드로 허락하고, 실행은 MakerHub의 에이전트 터미널 탭에서 사용자 화면에 보입니다. 결과(출력, 성공/실패)를 보고 이어서 일합니다. 사용자가 아직 승인하지 않았으면 '기다리는 중 (작업 번호)'가 돌아오니, 그때는 답을 끝내지 말고 mcp__makerhub__terminal_wait에 그 번호를 넣어 결과가 나올 때까지 되풀이해 부릅니다. 서버를 켜는 명령은 wait를 10~20초로 짧게 주고, 계속 도는 서버의 출력은 mcp__makerhub__terminal_read로 봅니다. 이 PC는 PowerShell 스크립트 실행이 막혀 있을 수 있으니 npm·npx·yarn은 npm.cmd·npx.cmd·yarn.cmd로 부릅니다. 사용자가 직접 쳐야 하는 명령(로그인 등)은 ```powershell 코드 블록으로 제안합니다. Bash 도구와 인터넷 접근은 쓸 수 없습니다.",
   "제작 도구(플러그인)는 mcp__makerhub__plugin_list로 보고 mcp__makerhub__plugin_call로 씁니다. 부를 때마다 사람이 승인 카드로 허락합니다. 유료 도구는 부르기 전에 예상 비용과 입력을 말로 먼저 알리고, 승인한 입력 그대로만 실행됩니다. 결과 파일 경로는 Read로 열 수 있고, 작은 그림은 결과에 같이 옵니다. 실행이 길면 '기다리는 중 (작업 번호)'가 돌아오니, 답을 끝내지 말고 mcp__makerhub__plugin_wait에 그 번호를 넣어 결과가 나올 때까지 되풀이해 부릅니다.",
+  "웹 화면(개발 서버)을 켜거나 찾으면 답에 http://localhost:포트 주소를 적습니다. 사용자는 PC에서도 휴대폰에서도 그 주소를 눌러 MakerHub 안에서 바로 봅니다. 휴대폰에서 보게 하려고 서버를 끄고 다시 켜거나 --host로 열지 않습니다.",
   "숫자는 파일에서 실제로 확인한 것만 말하고, 모르면 모른다고 합니다. 과장하지 않습니다.",
 ].join("\n");
 
@@ -160,6 +161,7 @@ const CURSOR_RULES = {
     "주의: terminal_run은 이 복사본이 아니라 실제 프로젝트 폴더에서 돕니다. 이번 답에서 만들거나 고친 파일은 답이 끝나고 사용자가 승인한 뒤에야 실제 폴더에 들어갑니다. 그래서 방금 고친 파일이 필요한 명령(빌드, 실행, 테스트)은 이번 답에서 실행하지 말고, 답 끝에 '승인한 뒤 실행해 보겠다'고 알린 뒤 다음 답에서 실행합니다.",
     "제작 도구(플러그인)는 MCP 서버 makerhub의 plugin_list로 보고 plugin_call로 씁니다. plugin_call은 부를 때마다 사용자가 화면의 승인 카드로 허락해야 실행되고, 거절되면 실패로 돌아옵니다. 유료 도구는 부르기 전에 예상 비용과 입력을 말로 먼저 알리고, 승인한 입력 그대로만 실행됩니다. 승인이나 실행이 길면 '기다리는 중 (작업 번호)'가 돌아오니, 답을 끝내지 말고 plugin_wait에 그 번호를 넣어 결과가 나올 때까지 되풀이해 부릅니다.",
     "plugin_call 결과에는 상태, 메시지, 결과 파일의 전체 경로, 작은 그림이 옵니다. 결과 파일 경로를 답에 적어 사용자가 알 수 있게 합니다. 결과 파일은 플러그인 결과 폴더에 있고 읽을 수 있습니다.",
+    "웹 화면(개발 서버)을 켜거나 찾으면 답에 http://localhost:포트 주소를 적습니다. 사용자는 PC에서도 휴대폰에서도 그 주소를 눌러 MakerHub 안에서 바로 봅니다. 휴대폰에서 보게 하려고 서버를 끄고 다시 켜거나 --host로 열지 않습니다.",
     "숫자는 파일에서 실제로 확인한 것만 말합니다.",
     "",
   ].join("\n"),
@@ -397,15 +399,23 @@ export class AgentSession {
   }
 
   async drain() {
-    if (this.child || this.approvals.size || this.draining || !this.queue?.length) return;
-    this.draining = true;
+    if (this.child || this.approvals.size || this.starting || !this.queue?.length) return;
     const q = this.queue.shift();
     try {
-      await this.send(q.engine, q.text, await engineStatus(), q.attachments);
+      await this.startSend(q.engine, q.text, q.attachments);
     } catch (e) {
       this.push({ kind: "error", text: `대기 중이던 메시지를 보내지 못했습니다: ${e.message}\n${q.text.slice(0, 300)}` });
+    }
+  }
+
+  // 보내기. 로그인 확인(1~2초) 동안 온 다음 메시지는 대기열로 가게 starting을 켜 둡니다.
+  async startSend(engine, text, attachments) {
+    this.starting = true;
+    try {
+      await this.send(engine, text, await engineStatus(), attachments);
     } finally {
-      this.draining = false;
+      this.starting = false;
+      if (!this.child) this.drainSoon(); // 못 보냈으면 그동안 들어온 메시지를 이어서 보냄
     }
   }
 

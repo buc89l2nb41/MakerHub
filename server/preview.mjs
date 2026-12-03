@@ -5,6 +5,7 @@
 // - 휴대폰은 미리보기 통로가 PC의 그 포트로 그대로 전달합니다 (proxyHttp, proxyUpgrade).
 import http from "node:http";
 import net from "node:net";
+import os from "node:os";
 import { createReadStream, existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import path from "node:path";
 
@@ -108,10 +109,16 @@ export class StaticPreview {
   }
 }
 
+// 이 PC를 가리키는 주소인지 (localhost 또는 이 PC의 랜·Tailscale IP)
+export function isThisPc(hostname) {
+  if (["localhost", "127.0.0.1", "[::1]"].includes(hostname)) return true;
+  return Object.values(os.networkInterfaces()).flat().some((n) => n.address === hostname);
+}
+
 // 출력에서 이 PC 주소 모두 찾기 (색 글자 지우고)
 export function findLocalUrls(text) {
   const clean = String(text).replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "").replace(/\x1b\][^\x07]*\x07/g, "");
-  return [...clean.matchAll(/https?:\/\/(?:localhost|127\.0\.0\.1|\[::1\]|0\.0\.0\.0):\d{2,5}[^\s'"`<>)\]]*/gi)].map((m) => m[0].replace("0.0.0.0", "localhost").replace(/[.,;:]+$/, ""));
+  return [...clean.matchAll(/https?:\/\/(?:localhost|127\.0\.0\.1|\[::1\]|0\.0\.0\.0|10(?:\.\d+){3}|192\.168(?:\.\d+){2}|172\.(?:1[6-9]|2\d|3[01])(?:\.\d+){2}|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])(?:\.\d+){2}):\d{2,5}[^\s'"`<>)\]]*/gi)].map((m) => m[0].replace("0.0.0.0", "localhost").replace(/[.,;:]+$/, "")).filter((u) => URL.canParse(u) && isThisPc(new URL(u).hostname));
 }
 
 // 휴대폰 미리보기 통로 → PC의 개발 서버(http://localhost:5173 등)로 그대로 전달합니다.
