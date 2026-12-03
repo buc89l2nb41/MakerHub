@@ -292,6 +292,7 @@ export class AgentSession {
   // 대화 하나를 읽어 지금 대화로 둡니다.
   open(id) {
     this.allowedPluginTools = new Set();
+    this.queue = [];
     const v = JSON.parse(readFileSync(this.convFile(id), "utf8"));
     this.conv = { id, title: v.title ?? null, created: v.created ?? Date.now() };
     this.ids = { claude: null, cursor: null, ...(v.ids ?? {}) };
@@ -365,6 +366,47 @@ export class AgentSession {
     // 아직 저장 안 된 빈 새 대화도 맨 위에 보여 줍니다.
     if (cur && !list.some((c) => c.id === cur.id)) list.unshift({ id: cur.id, title: "새 대화", created: cur.created, updated: cur.created, engine: this.engine, messages: 0, empty: true });
     return list.map((c) => ({ ...c, current: c.id === cur?.id }));
+  }
+
+  // 대기열: 에이전트가 일하는 중(또는 승인 카드가 남은 동안)에 보낸 메시지는 여기 두었다가, 끝나면 차례로 보냅니다.
+  // 대화를 바꾸거나 새 대화를 열면 비웁니다. 허브를 끄면 사라집니다.
+  enqueue(engine, text, attachments = []) {
+    text = String(text ?? "").trim();
+    if (!text) throw new Error("보낼 말을 적어 주세요.");
+    if (text.length > 20000) throw new Error("메시지가 너무 깁니다 (2만 자 안).");
+    this.queue ??= [];
+    if (this.queue.length >= 5) throw new Error("대기 중인 메시지가 이미 5개입니다. 지금 작업이 끝난 뒤 보내 주세요.");
+    const q = { id: randomBytes(4).toString("hex"), engine, text, attachments: Array.isArray(attachments) ? attachments.slice(0, 10) : [], t: Date.now() };
+    this.queue.push(q);
+    this.drainSoon();
+    return q;
+  }
+
+  unqueue(id) {
+    this.queue = (this.queue ?? []).filter((q) => q.id !== String(id));
+    return this.queueView();
+  }
+
+  queueView() {
+    return (this.queue ?? []).map((q) => ({ id: q.id, text: q.text, files: q.attachments.length }));
+  }
+
+  drainSoon() {
+    clearTimeout(this.drainTimer);
+    this.drainTimer = setTimeout(() => this.drain(), 400);
+  }
+
+  async drain() {
+    if (this.child || this.approvals.size || this.draining || !this.queue?.length) return;
+    this.draining = true;
+    const q = this.queue.shift();
+    try {
+      await this.send(q.engine, q.text, await engineStatus(), q.attachments);
+    } catch (e) {
+      this.push({ kind: "error", text: `대기 중이던 메시지를 보내지 못했습니다: ${e.message}\n${q.text.slice(0, 300)}` });
+    } finally {
+      this.draining = false;
+    }
   }
 
   ensureIdle() {
@@ -513,6 +555,7 @@ export class AgentSession {
 
   reset() {
     this.ensureIdle();
+    this.queue = [];
     this.save();
     if (!this.events.some((e) => e.kind === "user")) return; // 이미 빈 새 대화
     this.start();
@@ -589,6 +632,7 @@ export class AgentSession {
       events,
       hasMore,
       pending: [...this.approvals.keys()],
+      queue: this.queueView(),
       refs: this.refs ?? [],
       autoWrite: this.autoWrite === true,
       autoRun: this.autoRun === true,
@@ -651,6 +695,7 @@ export class AgentSession {
     this.push({ kind: "approval-result", id, allow: Boolean(allow), by: "user", remembered: Boolean(allow && remember && a.rememberKey) });
     a.resolve(Boolean(allow));
     this.save();
+    if (!this.child) this.drainSoon();
   }
 
   // 플러그인 도구 승인 (허브가 approval-request에서 부름). info = { key, paid, ... }
@@ -796,6 +841,7 @@ export class AgentSession {
       this.push({ kind: "done", result: child.stopped ? "stopped" : this.gotResult ? "ok" : "error" });
       this.gotResult = false;
       this.save();
+      this.drainSoon(); // 대기 중인 메시지가 있으면 이어서 보냅니다 (승인 카드가 남았으면 그 뒤에)
     });
   }
 

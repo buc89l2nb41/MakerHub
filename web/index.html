@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>MakerHub</title>
   <link rel="stylesheet" href="vendor/xterm.css">
-  <link rel="stylesheet" href="app.css?v=42">
+  <link rel="stylesheet" href="app.css?v=43">
 </head>
 <body>
   <!-- 처음 화면: 프로젝트 목록 + 새 프로젝트 / 폴더 열기 -->
@@ -89,7 +89,8 @@
         <div id="ag-list" class="ag-list" hidden></div>
         <div id="ag-hint" class="ag-hint" hidden></div>
         <div id="ag-log" class="ag-log"></div>
-        <div id="ag-working" class="ag-working" hidden><span class="ag-spin"></span><b>작업 중</b><span id="ag-working-time" class="ag-working-time"></span><span id="ag-working-last" class="ag-working-last"></span></div>
+        <div id="ag-working" class="ag-working" hidden><span class="ag-spin"></span><b>작업 중</b><span id="ag-working-time" class="ag-working-time"></span><span id="ag-working-last" class="ag-working-last"></span><button id="ag-stop" class="ag-stop" title="지금 작업 멈추기">멈추기</button></div>
+        <div id="ag-queue" class="ag-queue" hidden></div>
         <div class="ag-compose">
           <div id="ag-refs" class="ag-chips" hidden></div>
           <div id="ag-attach" class="ag-chips" hidden></div>
@@ -107,7 +108,7 @@
   <script src="m/toolform.js?v=2"></script>
   <script src="app.js?v=14"></script>
   <script src="project.js?v=16"></script>
-  <script src="agent.js?v=29"></script>
+  <script src="agent.js?v=30"></script>
   <script src="terminal.js?v=10"></script>
   <script src="preview.js?v=2"></script>
   <script src="setup.js?v=12"></script>

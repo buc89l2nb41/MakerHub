@@ -532,3 +532,10 @@ a.file-link { color: var(--accent, #4a8cff); text-decoration: underline dotted; 
 .ag-seen { border: 1px solid var(--line-2); border-radius: 6px; padding: 4px 8px 6px; font-size: 12px; }
 .ag-seen-head { color: var(--muted); margin-bottom: 4px; }
 .ag-seen .ag-thumbs img { max-height: 120px; }
+/* 작업 중 줄의 [멈추기]와 대기열 */
+.ag-working .ag-stop { margin-left: auto; flex: none; padding: 1px 10px; font-size: 12px; }
+.ag-queue { display: flex; flex-direction: column; gap: 4px; padding: 4px 0; }
+.ag-queue-item { display: flex; gap: 8px; align-items: baseline; font-size: 12px; border: 1px dashed var(--line-2); border-radius: 6px; padding: 4px 8px; }
+.ag-queue-tag { color: var(--accent, #4a8cff); flex: none; }
+.ag-queue-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink); }
+.ag-queue-item button { flex: none; }

@@ -238,10 +238,6 @@ function renderAgent() {
     renderAgent();
   };
   send.onclick = async () => {
-    if (agentEls.running) {
-      await post("/api/agent/stop").catch(handleErr);
-      return pollAgent();
-    }
     const text = box.value.trim();
     if (!text || agentEls.sending) return;
     // 보내는 동안 친 글이 지워지지 않게, 입력칸은 보내기 전에 비웁니다.
@@ -249,11 +245,14 @@ function renderAgent() {
     box.value = "";
     M.draft = "";
     try {
-      await post("/api/agent/send", { engine: M.engine, text, attachments: attach.map((x) => x.name) });
+      const r = await post("/api/agent/send", { engine: M.engine, text, attachments: attach.map((x) => x.name) });
       attach = [];
       drawChips();
-      M.refs = [];
-      drawRefs();
+      if (r.queued) drawQueue(r.queue);
+      else {
+        M.refs = [];
+        drawRefs();
+      }
       pollAgent();
       log.scrollTop = log.scrollHeight;
     } catch (e) {
@@ -268,10 +267,12 @@ function renderAgent() {
     box.style.height = "auto";
     box.style.height = Math.min(140, box.scrollHeight) + "px";
   });
-  const working = h("div", { class: "ag-working", hidden: true }, h("span", { class: "ag-spin" }), h("b", {}, "작업 중"), h("span", { class: "ag-working-time" }), h("span", { class: "ag-working-last" }));
+  const stopBtn = h("button", { class: "ag-stop", onclick: async () => (await post("/api/agent/stop").catch(handleErr), pollAgent()) }, "멈추기");
+  const working = h("div", { class: "ag-working", hidden: true }, h("span", { class: "ag-spin" }), h("b", {}, "작업 중"), h("span", { class: "ag-working-time" }), h("span", { class: "ag-working-last" }), stopBtn);
+  const queueBox = h("div", { class: "ag-queue", hidden: true });
   clearInterval(agentEls?.tick);
-  agentEls = { sel, model, convSel, conv: null, log, box, send, cur: null, items: new Map(), running: false, drawRefs, working, steps: null, turnStart: null, lastStep: "" };
-  put(main, h("div", { class: "ag" }, h("div", { class: "ag-top" }, convSel, newBtn, setBtn), h("div", { class: "ag-top" }, sel, model), log, working, refsRow, chips, h("div", { class: "ag-compose" }, photo, folderBtn, picker, box, send)));
+  agentEls = { sel, model, convSel, conv: null, log, box, send, cur: null, items: new Map(), running: false, drawRefs, working, queueBox, steps: null, turnStart: null, lastStep: "" };
+  put(main, h("div", { class: "ag" }, h("div", { class: "ag-top" }, convSel, newBtn, setBtn), h("div", { class: "ag-top" }, sel, model), log, working, queueBox, refsRow, chips, h("div", { class: "ag-compose" }, photo, folderBtn, picker, box, send)));
   drawRefs();
   log.addEventListener("scroll", () => log.scrollTop < 80 && loadOlderPhone());
   loadPhoneConvs(convSel);
@@ -508,6 +509,28 @@ function closeSteps() {
   if (A.steps?.el.isConnected && !A.steps.el.dataset.user) A.steps.el.open = false;
   A.steps = null;
 }
+// 대기 중인 메시지: 지금 답이 끝나면 차례로 보냅니다. 보내기 전에는 [취소]할 수 있습니다.
+function drawQueue(queue = []) {
+  const box = agentEls?.queueBox;
+  if (!box) return;
+  const key = JSON.stringify(queue);
+  if (box.dataset.key === key) return;
+  box.dataset.key = key;
+  box.hidden = !queue.length;
+  put(
+    box,
+    ...queue.map((q, i) =>
+      h(
+        "div",
+        { class: "ag-queue-item" },
+        h("span", { class: "ag-queue-tag" }, i ? `대기 ${i + 1}` : "다음에 보냄"),
+        h("span", { class: "ag-queue-text" }, q.text + (q.files ? ` (사진 ${q.files}장)` : "")),
+        h("button", { class: "link", onclick: async () => drawQueue((await post("/api/agent/unqueue", { id: q.id }).catch(handleErr))?.queue ?? []) }, "취소"),
+      ),
+    ),
+  );
+}
+
 function drawWorking() {
   const A = agentEls;
   if (!A?.working?.isConnected) return clearInterval(A?.tick);
@@ -689,8 +712,8 @@ async function pollAgent(fresh = false) {
     }
     A.running = s.running;
     drawWorking();
-    A.send.textContent = s.running ? "멈추기" : "보내기";
-    A.send.className = s.running ? "" : "primary";
+    A.send.textContent = s.running ? "대기열에" : "보내기";
+    drawQueue(s.queue);
     M.timer = setTimeout(pollAgent, s.running || s.pending?.length ? 700 : 2500);
   } catch (e) {
     handleErr(e, () => (M.timer = setTimeout(pollAgent, 3000)));

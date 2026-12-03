@@ -207,3 +207,10 @@ html, body { width: 100%; max-width: 100%; overflow-x: hidden; overscroll-behavi
 .ag-seen-head { color: var(--muted); margin-bottom: 6px; }
 .ag-seen-row { display: flex; flex-wrap: wrap; gap: 6px; }
 .ag-seen-row img { max-width: calc(50% - 3px); max-height: 160px; border-radius: 6px; }
+/* 작업 중 줄의 [멈추기]와 대기열 */
+.ag-working .ag-stop { margin-left: auto; flex: none; padding: 4px 12px; }
+.ag-queue { display: flex; flex-direction: column; gap: 6px; }
+.ag-queue-item { display: flex; gap: 8px; align-items: center; font-size: 13px; border: 1px dashed var(--line-2); border-radius: 10px; padding: 6px 10px; }
+.ag-queue-tag { color: var(--accent); flex: none; font-size: 12px; }
+.ag-queue-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ag-queue-item button { flex: none; }

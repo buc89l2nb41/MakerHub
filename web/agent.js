@@ -443,8 +443,8 @@ function loginWatch(engine) {
 
 function renderRunning() {
   const btn = $("#ag-send");
-  btn.textContent = A.running ? "멈추기" : "보내기";
-  btn.className = A.running ? "" : "primary";
+  btn.textContent = A.running ? "대기열에 넣기" : "보내기";
+  btn.title = A.running ? "지금 작업이 끝나면 이어서 보냅니다 (Enter)" : "";
   $("#ag-working").hidden = !A.running;
   $(".agent")?.classList.toggle("ag-is-running", A.running);
   if (A.running) {
@@ -539,15 +539,33 @@ async function agentPoll(fresh = false) {
     if (A.hasMore && lg.scrollHeight <= lg.clientHeight + 80) agentLoadOlder();
     A.running = s.running;
     renderRunning();
+    renderQueue(s.queue);
   } catch {}
   A.timer = setTimeout(agentPoll, A.running ? 350 : 2000);
 }
 
+// 대기 중인 메시지: 지금 답이 끝나면 차례로 보냅니다. 보내기 전에는 [취소]할 수 있습니다.
+function renderQueue(queue = []) {
+  const box = $("#ag-queue");
+  if (!box) return;
+  const key = JSON.stringify(queue);
+  if (box.dataset.key === key) return;
+  box.dataset.key = key;
+  box.hidden = !queue.length;
+  box.replaceChildren(
+    ...queue.map((q, i) =>
+      h(
+        "div",
+        { class: "ag-queue-item" },
+        h("span", { class: "ag-queue-tag" }, i ? `대기 ${i + 1}` : "다음에 보냄"),
+        h("span", { class: "ag-queue-text", title: q.text }, q.text + (q.files ? ` (파일 ${q.files}개)` : "")),
+        h("button", { class: "link", onclick: async () => renderQueue((await post("/api/agent/unqueue", { id: q.id }).catch(alertErr))?.queue ?? []) }, "취소"),
+      ),
+    ),
+  );
+}
+
 async function agentSend() {
-  if (A.running) {
-    await post("/api/agent/stop").catch(alertErr);
-    return agentPoll();
-  }
   const box = $("#ag-input");
   const text = box.value.trim();
   if (!text || A.sending) return;
@@ -555,13 +573,16 @@ async function agentSend() {
   A.sending = true;
   box.value = "";
   try {
-    await post("/api/agent/send", { engine: A.engine, text, attachments: A.attach.map((x) => x.name) });
+    const r = await post("/api/agent/send", { engine: A.engine, text, attachments: A.attach.map((x) => x.name) });
     A.attach = [];
     renderAttach();
-    A.refs = [];
-    renderRefs();
-    A.running = true;
-    renderRunning();
+    if (r.queued) renderQueue(r.queue);
+    else {
+      A.refs = [];
+      renderRefs();
+      A.running = true;
+      renderRunning();
+    }
     agentPoll();
     setTimeout(() => agentScrollBottom(true), 400);
   } catch (e) {
@@ -575,6 +596,10 @@ async function agentSend() {
 }
 
 $("#ag-send").addEventListener("click", agentSend);
+$("#ag-stop").addEventListener("click", async () => {
+  await post("/api/agent/stop").catch(alertErr);
+  agentPoll();
+});
 $("#ag-input").addEventListener("keydown", (e) => {
   if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
     e.preventDefault();

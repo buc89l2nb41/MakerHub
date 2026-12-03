@@ -1123,7 +1123,10 @@ async function handler(req, res, remote = null) {
       if (req.method === "GET" && url.pathname === "/api/agent/older") return send(res, 200, s.older(url.searchParams.get("before"), url.searchParams.get("limit")));
       if (req.method === "POST" && url.pathname === "/api/agent/send") {
         const { engine, text, attachments } = await body(req, 200000);
-        await s.send(engine === "cursor" ? "cursor" : "claude", text, await engineStatus(), attachments);
+        const eng = engine === "cursor" ? "cursor" : "claude";
+        // 일하는 중이거나 승인 카드가 남아 있으면 대기열에 넣었다가 끝나면 보냅니다.
+        if (s.child || s.approvals.size || s.queue?.length) return send(res, 200, { ok: true, queued: s.enqueue(eng, text, attachments).id, queue: s.queueView() });
+        await s.send(eng, text, await engineStatus(), attachments);
         return send(res, 200, { ok: true });
       }
       // 그림·파일 붙이기: 내용을 그대로 보냄 (?name=파일이름). 휴대폰에서도 됩니다.
@@ -1157,6 +1160,10 @@ async function handler(req, res, remote = null) {
         // 휴대폰에서는 시스템 폴더·허브 데이터 폴더 같은 곳은 붙일 수 없습니다.
         if (remote && on === true && pcFolderBlocked(String(dir ?? ""))) return send(res, 403, { error: "휴대폰에서는 이 폴더를 참고 폴더로 붙일 수 없습니다." });
         return send(res, 200, { refs: s.setRef(dir, on === true) });
+      }
+      if (req.method === "POST" && url.pathname === "/api/agent/unqueue") {
+        const { id } = await body(req);
+        return send(res, 200, { queue: s.unqueue(id) });
       }
       if (req.method === "POST" && url.pathname === "/api/agent/stop") {
         await s.stop();
