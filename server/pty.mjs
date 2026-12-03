@@ -18,6 +18,24 @@ export const ptyLoadError = () => loadError;
 
 const MAX_BUFFER = 256 * 1024; // 다시 연결했을 때 다시 그려 줄 최근 출력
 
+// 에이전트 명령(terminal_run)은 화면에 보이도록 이 PowerShell에 쳐 넣지만, Claude Code·Cursor처럼 명령 기록(↑, PSReadLine 기록 파일)에는 남기지 않습니다.
+// 에이전트 명령 줄에는 늘 "$mhErr = $Error.Count"가 들어 있어서 그 줄만 뺍니다. 사람이 친 명령은 그대로 기록됩니다.
+// 원래 있던 기록 규칙(프로필에서 정한 것)이 있으면 이어서 따릅니다.
+export const HISTORY_SETUP = [
+  "try {",
+  "  Import-Module PSReadLine -ErrorAction Stop",
+  "  $__mhPrev = (Get-PSReadLineOption).AddToHistoryHandler",
+  "  Set-PSReadLineOption -AddToHistoryHandler ({",
+  "    param([string]$line)",
+  "    if ($line -match '\\$mhErr = \\$Error\\.Count') { return $false }",
+  "    if ($__mhPrev) { return [bool](& $__mhPrev $line) }",
+  "    return $true",
+  "  }.GetNewClosure())",
+  "  Remove-Variable __mhPrev",
+  "} catch {}",
+].join("\n");
+const encodePs = (s) => Buffer.from(s, "utf16le").toString("base64");
+
 export class PtySession {
   constructor(dir) {
     this.dir = dir;
@@ -34,7 +52,7 @@ export class PtySession {
     if (!ptyLib) throw new Error(`터미널 모듈을 불러오지 못했습니다: ${loadError}`);
     const env = { ...process.env };
     for (const k of Object.keys(env)) if (/^(MAKERHUB_|HUB_)/i.test(k)) delete env[k];
-    const proc = ptyLib.spawn("powershell.exe", ["-NoLogo"], {
+    const proc = ptyLib.spawn("powershell.exe", ["-NoLogo", "-NoExit", "-EncodedCommand", encodePs(HISTORY_SETUP)], {
       name: "xterm-256color",
       cols: this.cols,
       rows: this.rows,
