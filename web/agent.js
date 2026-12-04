@@ -294,6 +294,10 @@ function agentAppend(ev) {
     const label = `${TOOL_LABEL[ev.name] ?? ev.name} ${relPath(ev.detail ?? "")}`.trim();
     A.lastStep = label;
     addStep(h("div", { class: "ag-tool", title: label }, h("span", { class: "ag-tool-name" }, TOOL_LABEL[ev.name] ?? ev.name), " ", h("span", {}, relPath(ev.detail ?? ""))), label);
+  } else if (ev.kind === "skip") {
+    const label = `건너뜀 · ${ev.what} (${ev.why})`;
+    A.lastStep = label;
+    addStep(h("div", { class: "ag-tool auto del", title: label }, h("span", { class: "ag-tool-name" }, "건너뜀"), " ", h("code", {}, ev.what), ` · ${ev.why}`), label);
   } else if (ev.kind === "auto" && ev.tool === "plugin") {
     const label = `자동 승인 · 플러그인 ${ev.plugin ?? ""}`;
     A.lastStep = label;
@@ -487,7 +491,7 @@ function closeSteps() {
 async function agentPoll(fresh = false) {
   clearTimeout(A.timer);
   A.timer = null;
-  if ($("#workbench").hidden || !P.data?.current) return;
+  if ($("#workbench").hidden || !P.data?.current || MH.hidden) return;
   // 프로젝트가 바뀌면 처음부터 다시 그립니다.
   if (A.project !== P.data.current.dir) {
     A.project = P.data.current.dir;
@@ -540,9 +544,38 @@ async function agentPoll(fresh = false) {
     A.running = s.running;
     renderRunning();
     renderQueue(s.queue);
+    renderMode(s);
   } catch {}
   A.timer = setTimeout(agentPoll, A.running ? 350 : 2000);
 }
+
+// 실행 방식 (Cursor의 Run Mode처럼, 이 프로젝트만)
+const RUN_MODES = [
+  ["ask", "매번 묻기", "파일을 바꾸거나 명령을 실행할 때마다 묻습니다."],
+  ["safe", "안전한 것만 자동", "파일 고치기, 보통 명령, 무료 플러그인은 바로 합니다. 프로젝트 밖 파일, git push·reset, 배포, 유료 도구처럼 위험한 일만 묻습니다."],
+  ["skip", "위험하면 건너뛰기", "승인 창이 뜨지 않습니다. 위험한 일과 유료 도구는 건너뛰고 다음 일로 넘어갑니다. 걸어 두고 잘 때 알맞습니다."],
+  ["all", "전부 실행", "승인 창이 뜨지 않고 위험한 일도 모두 실행합니다(프로젝트 밖 파일 지우기, git push 포함). 되돌리지 못할 수 있습니다. 유료 도구, 드라이브나 프로젝트 통째로 지우기, PC·MakerHub 끄기만 건너뜁니다."],
+];
+for (const [id, name, help] of RUN_MODES) $("#ag-mode").append(h("option", { value: id, title: help }, name));
+function renderMode(s) {
+  const b = $("#ag-mode");
+  A.mode = s.mode;
+  if (document.activeElement !== b) b.value = s.mode;
+  b.className = `ag-mode ${s.mode}`;
+  b.title = `실행 방식 (이 프로젝트)\n\n${RUN_MODES.map(([, name, help]) => `${name}: ${help}`).join("\n\n")}`;
+}
+$("#ag-mode").addEventListener("change", async (e) => {
+  const b = e.target;
+  const mode = b.value;
+  b.blur();
+  if (mode === "all" && !confirm("전부 실행으로 바꿀까요?\n\n프로젝트 밖 파일 지우기, git push·reset, 배포, PC 설정 바꾸기까지 묻지 않고 실행합니다. 되돌리지 못할 수 있습니다.")) return void (b.value = A.mode);
+  try {
+    renderMode(await post("/api/agent/mode", { mode }));
+  } catch (err) {
+    b.value = A.mode;
+    alertErr(err);
+  }
+});
 
 // 대기 중인 메시지: 지금 답이 끝나면 차례로 보냅니다. 보내기 전에는 [취소]할 수 있습니다.
 function renderQueue(queue = []) {
@@ -703,7 +736,7 @@ agentPoll();
 
 
 // ---------- 그림·파일 붙이기, 참고 폴더 ----------
-const attachUrl = (name) => `/api/agent/attach-file?name=${encodeURIComponent(name)}`;
+const attachUrl = (name) => pj(`/api/agent/attach-file?name=${encodeURIComponent(name)}`);
 const baseName = (p) => String(p).split(/[\\/]/).filter(Boolean).pop() ?? p;
 
 function agentNote(text, bad = false) {
@@ -757,6 +790,16 @@ function renderRefs() {
       ),
     ),
   );
+}
+
+// 다른 화면(플러그인 관리)이 에이전트 입력칸에 글을 넣습니다. 보내기는 사람이 누릅니다.
+function agentPrefill(text) {
+  setActivity("explorer");
+  agentOpen(true);
+  const box = $("#ag-input");
+  box.value = text;
+  box.dispatchEvent(new Event("input"));
+  box.focus();
 }
 
 async function uploadFile(file) {

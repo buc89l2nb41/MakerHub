@@ -258,20 +258,9 @@ async function openPlugins(startTab = null) {
   // ---------- 플러그인 폴더를 작업 폴더로 열기 ----------
   async function openWorkspace(dir, prompt) {
     try {
-      if (typeof confirmLeave === "function" && !confirmLeave()) return;
-      await post("/api/projects/open", { dir });
+      const r = await post("/api/projects/open", { dir });
       dlg.close();
-      await loadProject();
-      setActivity("explorer");
-      if (prompt) {
-        agentOpen(true);
-        const box = $("#ag-input");
-        if (box) {
-          box.value = prompt;
-          box.dispatchEvent(new Event("input"));
-          box.focus();
-        }
-      }
+      await parent.MHShell.opened(r.dir, prompt);
     } catch (e) {
       say(e.message, true);
     }

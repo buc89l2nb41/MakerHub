@@ -18,6 +18,7 @@ import { TerminalSession } from "./terminal.mjs";
 import { PtySession, ptyAvailable, ptyLoadError } from "./pty.mjs";
 import { tailscaleStatus, tailscaleLogin, openPage, loadCatalog } from "./setup.mjs";
 import { RemoteAccess } from "./remote.mjs";
+import { Notifier } from "./notify.mjs";
 import { StaticPreview, findLocalUrls, isThisPc, proxyHttp, proxyUpgrade } from "./preview.mjs";
 import { randomBytes, createHash } from "node:crypto";
 import { createPresets, createProject, gitInit, openProject, listAssets, listToolOutputs, importOutput, listDir, fileInfo, gitStatus, saveTextFile } from "./projects.mjs";
@@ -41,7 +42,11 @@ const jobRunner = new JobRunner({ secret: HUB_SECRET });
 const HOST = "127.0.0.1";
 
 // 에이전트 창: 프로젝트마다 대화 하나. 승인 도구는 이 토큰으로 허브를 부릅니다 (켜질 때마다 새로 만듦).
-const AGENT_TOKEN = randomBytes(24).toString("hex");
+// 에이전트마다 표(token)가 다릅니다. 여러 프로젝트의 에이전트가 동시에 일해도 명령과 승인이 자기 프로젝트로만 갑니다.
+const agentByToken = (req) => {
+  const t = req.headers["x-makerhub-agent-token"];
+  return t ? [...agentSessions.values()].find((x) => x.hub.token === t) : undefined;
+};
 const agentSessions = new Map();
 // 진짜 터미널: 프로젝트마다 PowerShell(ConPTY) 여러 개 (탭). 탭 번호는 프로젝트 안에서 1부터.
 const ptySessions = new Map(); // "폴더|탭" → PtySession
@@ -82,7 +87,7 @@ function urlList(dir) {
 }
 // 휴대폰에서 PC 주소 열기: 그 포트의 통로를 열고 통로 포트와 경로를 돌려줍니다.
 const phoneTargets = new Map(); // PC 포트 → 주소
-async function openForPhone(raw) {
+async function openForPhone(raw, secure) {
   let u;
   try {
     u = new URL(String(raw).replace("0.0.0.0", "localhost"));
@@ -94,7 +99,7 @@ async function openForPhone(raw) {
   const hosts = [u.hostname, "localhost", remoteAccess.bind?.ip].filter(Boolean);
   const up = await Promise.all(hosts.map((x) => tryConnect(x.replace(/[[\]]/g, ""), port)));
   phoneTargets.set(port, `http://${hosts[Math.max(0, up.indexOf(true))]}:${port}`);
-  return { port: await remoteAccess.openGate(port), path: u.pathname + u.search + u.hash };
+  return { port: await remoteAccess.openGate(port, secure), path: u.pathname + u.search + u.hash };
 }
 async function staticView(dir, file) {
   const key = path.resolve(dir);
@@ -184,7 +189,9 @@ async function agentTerminalRun(s, command, waitSec, onStart) {
   if (/[\r\n]/.test(command)) throw new Error("명령은 한 줄로 보내 주세요. 여러 명령은 ; 로 잇습니다.");
   const key = path.resolve(s.dir);
   const wait = Math.max(5, Math.min(600, Number(waitSec) || 60));
-  if (!(await s.requestApproval("terminal_run", { command, cwd: key }))) return { ran: false, text: "사용자가 거절해서 실행하지 않았습니다. 다른 방법을 묻거나 제안해 주세요." };
+  const auto = await s.autoVerdict("terminal_run", { command });
+  if (auto && !auto.allow) return { ran: false, text: auto.reason };
+  if (!auto && !(await s.requestApproval("terminal_run", { command, cwd: key }))) return { ran: false, text: "사용자가 거절해서 실행하지 않았습니다. 다른 방법을 묻거나 제안해 주세요." };
   onStart?.();
   const at = agentTerminalTab(key);
   const label = agentTabLabel(key, at.tab);
@@ -283,7 +290,9 @@ function agentPluginStart(s, b, approve) {
       const input = { plugin: b.plugin, tool: b.tool, arguments: b.arguments ?? {} };
       const info = pluginCallInfo(input);
       if (!info) throw new Error(`그런 플러그인 도구가 없습니다: ${b.plugin} · ${b.tool}. plugin_list로 확인해 주세요.`);
-      if (!(await s.approvePluginCall(input, info))) return { ran: false, denied: true, text: "사용자가 거절했습니다(또는 승인 시간이 지났습니다). 실행하지 않았습니다." };
+      const auto = await s.autoVerdict("plugin_call", input, info);
+      if (auto && !auto.allow) return { ran: false, denied: true, text: auto.reason };
+      if (!auto && !(await s.approvePluginCall(input, info))) return { ran: false, denied: true, text: "사용자가 거절했습니다(또는 승인 시간이 지났습니다). 실행하지 않았습니다." };
     }
     onStart();
     return agentPluginCall(s, b);
@@ -316,10 +325,11 @@ function agentSession(dir) {
       key,
       new AgentSession(key, {
         url: () => `http://${HOST}:${PORT}/`,
-        token: AGENT_TOKEN,
+        token: randomBytes(24).toString("hex"),
         mcpScript: path.join(ROOT, "server", "agent-mcp.mjs"),
         dataDir: DATA,
         model: (engine) => settings.agent?.models?.[engine] || null,
+        onEvent: (s, ev) => notifier.onAgent(s, projectName(key), ev),
         pluginOutputDirs: () => [...tools.values()].filter((t) => t.m.kind === "mcp" && t.m.files.outputDir).map((t) => t.m.files.outputDir),
       }),
     );
@@ -354,23 +364,53 @@ const projects = readJson(PROJECTS_FILE, {
   recent: [],
   current: null,
 });
+// 여러 프로젝트를 탭으로 열어 둡니다. current는 마지막으로 본 것입니다.
+projects.open = (projects.open ?? [projects.current]).filter((d) => d && existsSync(d));
+if (!projects.open.includes(projects.current)) projects.current = projects.open.at(-1) ?? null;
+const sameDir = (a, b) => path.resolve(a).toLowerCase() === path.resolve(b).toLowerCase();
+// 요청이 보는 프로젝트: ?project=폴더 (열려 있는 것만, 비어 있으면 없음). 안 적으면 마지막으로 본 프로젝트입니다.
+function reqProject(url) {
+  if (!url.searchParams.has("project")) return projects.current;
+  const want = url.searchParams.get("project");
+  return (want && projects.open.find((d) => sameDir(d, want))) || null;
+}
+function closeProject(dir) {
+  projects.open = projects.open.filter((d) => !sameDir(d, dir));
+  if (projects.current && sameDir(projects.current, dir)) projects.current = projects.open.at(-1) ?? null;
+  writeJson(PROJECTS_FILE, projects);
+}
+// 탭에 보여 줄 열린 프로젝트와 에이전트 상태
+function projectName(dir) {
+  try {
+    return openProject(dir).config.name || path.basename(dir);
+  } catch {
+    return path.basename(dir);
+  }
+}
+function projectTabs() {
+  return projects.open.map((dir) => {
+    const s = agentSessions.get(path.resolve(dir));
+    return { dir, name: projectName(dir), running: Boolean(s?.child || s?.starting), pending: s?.approvals.size ?? 0, queue: s?.queue?.length ?? 0 };
+  });
+}
 function rememberProject(dir) {
+  if (!projects.open.some((d) => sameDir(d, dir))) projects.open.push(dir);
   projects.recent = [dir, ...projects.recent.filter((d) => path.resolve(d) !== path.resolve(dir))].slice(0, 10);
   projects.current = dir;
   writeJson(PROJECTS_FILE, projects);
 }
 // 지워진 폴더는 화면에서만 숨기고 기록은 남깁니다. 폴더가 돌아오면(휴지통, 외장 드라이브) 다시 보입니다.
 const recentDirs = () => projects.recent.filter((d) => existsSync(d));
-function projectView() {
-  if (!projects.current) return null;
+function projectView(dir) {
+  if (!dir) return null;
   try {
-    const p = openProject(projects.current);
+    const p = openProject(dir);
     // 같은 경로의 폴더가 다른 내용으로 바뀌었으면 예전 대화와 자동 승인을 버리고 폴더에서 새로 읽습니다.
     const key = path.resolve(p.dir);
     if (agentSessions.get(key)?.replaced()) agentSessions.delete(key);
     return { ...p, assets: listAssets(p.dir) };
   } catch (e) {
-    return { dir: projects.current, error: e.message };
+    return { dir, error: e.message };
   }
 }
 
@@ -781,7 +821,7 @@ async function body(req, limit = 1e6) {
   return s ? JSON.parse(s) : {};
 }
 
-const MIME = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml" };
+const MIME = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".png": "image/png", ".webmanifest": "application/manifest+json" };
 
 // 화면이 쓰는 외부 파일(터미널 xterm.js)은 node_modules에서 정해진 것만 내줍니다.
 const VENDOR = {
@@ -820,11 +860,13 @@ async function handler(req, res, remote = null) {
   }
   try {
     if (!url.pathname.startsWith("/api/")) return serveStatic(req, res, url.pathname);
+    const cur = reqProject(url); // 이 화면이 보는 프로젝트
 
     // ---------- 휴대폰 연결 관리 (PC 화면에서만) ----------
     if (url.pathname.startsWith("/api/remote/")) {
       if (req.method === "GET" && url.pathname === "/api/remote/status") {
         const ts = await tailscaleStatus();
+        remoteAccess.startSecure();
         return send(res, 200, { ...(await remoteAccess.status()), tailscale: { installed: ts.installed, state: ts.state } });
       }
       if (req.method === "POST" && url.pathname === "/api/remote/enable") {
@@ -839,6 +881,24 @@ async function handler(req, res, remote = null) {
         return send(res, 200, await remoteAccess.status());
       }
       return send(res, 404, { error: "없는 주소입니다." });
+    }
+
+    // ---------- 알림 (휴대폰에서) ----------
+    if (url.pathname.startsWith("/api/notify/")) {
+      const peer = remote && (await remote.allowedPeer(req));
+      if (!peer) return send(res, 404, { error: "휴대폰에서만 씁니다." });
+      if (req.method === "GET" && url.pathname === "/api/notify/info") {
+        remote.startSecure();
+        return send(res, 200, { key: notifier.publicKey, url: remote.secure ? `${remote.base}/m/` : null, why: remote.secureWhy });
+      }
+      const b = await body(req);
+      if (url.pathname === "/api/notify/subscribe") notifier.subscribe(peer, b.sub);
+      else if (url.pathname === "/api/notify/unsubscribe") notifier.unsubscribe(peer, b.endpoint);
+      else if (url.pathname === "/api/notify/test") {
+        const r = await notifier.pushAll({ title: "MakerHub", body: "알림이 잘 옵니다." }, peer.id);
+        if (!r.sent) throw new Error(r.error ?? "이 휴대폰은 아직 알림이 켜져 있지 않습니다.");
+      }
+      return send(res, 200, { ok: true });
     }
 
     // ---------- 처음 설정 (AI 엔진 로그인) ----------
@@ -991,27 +1051,27 @@ async function handler(req, res, remote = null) {
 
     // ---------- 열 수 있는 주소 / HTML 파일 보기 ----------
     if (url.pathname.startsWith("/api/preview/")) {
-      if (!projects.current) return send(res, 400, { error: "먼저 프로젝트를 열어 주세요." });
-      if (req.method === "GET" && url.pathname === "/api/preview/urls") return send(res, 200, { urls: urlList(projects.current) });
+      if (!cur) return send(res, 400, { error: "먼저 프로젝트를 열어 주세요." });
+      if (req.method === "GET" && url.pathname === "/api/preview/urls") return send(res, 200, { urls: urlList(cur) });
       if (req.method === "POST" && url.pathname === "/api/preview/html") {
         const { file } = await body(req);
-        return send(res, 200, await staticView(projects.current, file));
+        return send(res, 200, await staticView(cur, file));
       }
-      if (req.method === "POST" && url.pathname === "/api/preview/open") return send(res, 200, await openForPhone((await body(req)).url));
+      if (req.method === "POST" && url.pathname === "/api/preview/open") return send(res, 200, await openForPhone((await body(req)).url, Boolean(req.socket.encrypted)));
       return send(res, 404, { error: "없는 주소입니다." });
     }
 
     // ---------- 진짜 터미널 (xterm.js ↔ ConPTY). 출력은 SSE, 키 입력은 POST ----------
     if (url.pathname.startsWith("/api/pty/")) {
       if (req.method === "GET" && url.pathname === "/api/pty/info") return send(res, 200, { available: ptyAvailable(), error: ptyLoadError() });
-      if (!projects.current) return send(res, 400, { error: "먼저 프로젝트를 열어 주세요." });
-      const tabs = ptyTabList(projects.current);
-      if (req.method === "GET" && url.pathname === "/api/pty/tabs") return send(res, 200, { tabs, max: MAX_PTY_TABS, agentTab: agentTabs.get(path.resolve(projects.current))?.tab ?? null, busy: ptyBusyList(projects.current) });
+      if (!cur) return send(res, 400, { error: "먼저 프로젝트를 열어 주세요." });
+      const tabs = ptyTabList(cur);
+      if (req.method === "GET" && url.pathname === "/api/pty/tabs") return send(res, 200, { tabs, max: MAX_PTY_TABS, agentTab: agentTabs.get(path.resolve(cur))?.tab ?? null, busy: ptyBusyList(cur) });
       // 화면의 [터미널에서 실행]·입력칸: 고른 터미널에서 프로그램이 돌고 있으면(개발 서버 등) 명령이 그 프로그램에
       // 들어가 버리므로, 비어 있는 터미널(없으면 새 터미널)에서 실행합니다. 어느 탭에서 실행했는지 돌려줍니다.
       if (req.method === "POST" && url.pathname === "/api/pty/run") {
         const { data, tab } = await body(req, 1024 * 1024);
-        const key = path.resolve(projects.current);
+        const key = path.resolve(cur);
         let n = Number(tab) || tabs[0];
         if (!tabs.includes(n) || ptyBusy(key, n)) {
           n = tabs.find((x) => !ptyBusy(key, x) && agentTabs.get(key)?.tab !== x);
@@ -1034,7 +1094,7 @@ async function handler(req, res, remote = null) {
       }
       if (req.method === "POST" && url.pathname === "/api/pty/close") {
         const n = Number(url.searchParams.get("tab")) || 0;
-        const k = `${path.resolve(projects.current)}|${n}`;
+        const k = `${path.resolve(cur)}|${n}`;
         ptySessions.get(k)?.kill();
         ptySessions.delete(k);
         const i = tabs.indexOf(n);
@@ -1042,7 +1102,7 @@ async function handler(req, res, remote = null) {
         if (!tabs.length) tabs.push(Math.max(1, n + 1)); // 마지막 탭을 닫으면 새 터미널 하나를 남깁니다
         return send(res, 200, { tabs });
       }
-      const t = ptySession(projects.current, url.searchParams.get("tab") ?? 1);
+      const t = ptySession(cur, url.searchParams.get("tab") ?? 1);
       if (req.method === "GET" && url.pathname === "/api/pty/stream") {
         res.writeHead(200, { "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-store", connection: "keep-alive" });
         res.write(": ok\n\n");
@@ -1073,8 +1133,8 @@ async function handler(req, res, remote = null) {
 
     // ---------- 터미널 창 (간단한 줄 단위, 진짜 터미널을 못 켤 때 씀) ----------
     if (url.pathname.startsWith("/api/term/")) {
-      if (!projects.current) return send(res, 400, { error: "먼저 프로젝트를 열어 주세요." });
-      const t = termSession(projects.current);
+      if (!cur) return send(res, 400, { error: "먼저 프로젝트를 열어 주세요." });
+      const t = termSession(cur);
       if (req.method === "GET" && url.pathname === "/api/term/state") return send(res, 200, t.view(Number(url.searchParams.get("after") ?? 0)));
       if (req.method === "POST" && url.pathname === "/api/term/run") {
         const { cmd } = await body(req);
@@ -1096,25 +1156,25 @@ async function handler(req, res, remote = null) {
     if (url.pathname.startsWith("/api/agent/")) {
       // 승인 도구(agent-mcp.mjs)가 부르는 입구: 화면이 아니라 에이전트 프로세스에서 오므로 토큰으로 확인합니다.
       if (req.method === "POST" && url.pathname === "/api/agent/approval-request") {
-        if (req.headers["x-makerhub-agent-token"] !== AGENT_TOKEN) return send(res, 403, { error: "토큰이 맞지 않습니다." });
-        const s = [...agentSessions.values()].find((x) => x.child);
-        if (!s) return send(res, 409, { error: "답하는 중인 에이전트가 없습니다." });
+        if (!agentByToken(req)) return send(res, 403, { error: "토큰이 맞지 않습니다." });
+        const s = agentByToken(req);
+        if (!s?.child) return send(res, 409, { error: "답하는 중인 에이전트가 없습니다." });
         const { tool, input } = await body(req, 3 * 1024 * 1024);
         // 플러그인 도구 실행은 무엇을 부르는지(무료/유료, 예상 비용)를 카드에 같이 보여 줍니다.
         if (tool === "mcp__makerhub__plugin_call") {
           const info = pluginCallInfo(input ?? {});
           if (!info) return send(res, 200, { allow: false });
-          return send(res, 200, { allow: await s.approvePluginCall(input ?? {}, info) });
+          return send(res, 200, (await s.autoVerdict(tool, input ?? {}, info)) ?? { allow: await s.approvePluginCall(input ?? {}, info) });
         }
-        return send(res, 200, { allow: await s.requestApproval(String(tool ?? "?"), input ?? {}) });
+        return send(res, 200, (await s.autoVerdict(String(tool ?? "?"), input ?? {})) ?? { allow: await s.requestApproval(String(tool ?? "?"), input ?? {}) });
       }
       // 에이전트(agent-mcp.mjs)가 부르는 플러그인 도구 목록과 실행
       if (["/api/agent/plugins", "/api/agent/plugin-call", "/api/agent/plugin-wait"].includes(url.pathname)) {
-        if (req.headers["x-makerhub-agent-token"] !== AGENT_TOKEN) return send(res, 403, { error: "토큰이 맞지 않습니다." });
+        if (!agentByToken(req)) return send(res, 403, { error: "토큰이 맞지 않습니다." });
         if (req.method === "GET" && url.pathname === "/api/agent/plugins") return send(res, 200, { plugins: agentPluginList() });
         if (req.method === "POST" && url.pathname === "/api/agent/plugin-call") {
-          const s = [...agentSessions.values()].find((x) => x.child);
-          if (!s) return send(res, 409, { error: "답하는 중인 에이전트가 없습니다." });
+          const s = agentByToken(req);
+          if (!s?.child) return send(res, 409, { error: "답하는 중인 에이전트가 없습니다." });
           const b = await body(req, 3 * 1024 * 1024);
           // approve: Cursor는 승인 통로가 없어 여기서 승인 카드를 띄웁니다. 40초 안에 결과나 "기다리는 중 (번호)"를 돌려줍니다.
           return send(res, 200, await agentPluginStart(s, b, b.approve === true));
@@ -1123,9 +1183,9 @@ async function handler(req, res, remote = null) {
       }
       // 에이전트(agent-mcp.mjs)가 부르는 터미널 명령 실행(사람 승인 뒤)과 출력 읽기
       if (req.method === "POST" && ["/api/agent/terminal-run", "/api/agent/terminal-read", "/api/agent/terminal-wait"].includes(url.pathname)) {
-        if (req.headers["x-makerhub-agent-token"] !== AGENT_TOKEN) return send(res, 403, { error: "토큰이 맞지 않습니다." });
-        const s = [...agentSessions.values()].find((x) => x.child);
-        if (!s) return send(res, 409, { error: "답하는 중인 에이전트가 없습니다." });
+        if (!agentByToken(req)) return send(res, 403, { error: "토큰이 맞지 않습니다." });
+        const s = agentByToken(req);
+        if (!s?.child) return send(res, 409, { error: "답하는 중인 에이전트가 없습니다." });
         if (!ptyAvailable()) return send(res, 200, { text: "이 PC에서는 터미널을 켤 수 없어 명령을 실행하지 못합니다. ```powershell 코드 블록으로 제안해 주세요." });
         const b = await body(req, 100000);
         if (url.pathname === "/api/agent/terminal-read") return send(res, 200, agentTerminalRead(s, b.tab));
@@ -1146,8 +1206,8 @@ async function handler(req, res, remote = null) {
         writeJson(SETTINGS_FILE, settings);
         return send(res, 200, { ok: true, engine, model });
       }
-      if (!projects.current) return send(res, 400, { error: "먼저 프로젝트를 열어 주세요." });
-      const s = agentSession(projects.current);
+      if (!cur) return send(res, 400, { error: "먼저 프로젝트를 열어 주세요." });
+      const s = agentSession(cur);
       if (req.method === "GET" && url.pathname === "/api/agent/state") {
         const engines = await engineStatus(url.searchParams.get("fresh") === "1");
         return send(res, 200, { engines, ...s.view(Number(url.searchParams.get("after") ?? 0), Number(url.searchParams.get("limit") ?? 0)) });
@@ -1223,17 +1283,9 @@ async function handler(req, res, remote = null) {
         s.remove(String(id ?? ""));
         return send(res, 200, { ok: true, sessions: s.listView() });
       }
-      if (req.method === "POST" && url.pathname === "/api/agent/auto-write") {
-        const { on } = await body(req);
-        return send(res, 200, s.setAutoWrite(on === true));
-      }
-      if (req.method === "POST" && url.pathname === "/api/agent/auto-run") {
-        const { on } = await body(req);
-        return send(res, 200, s.setAutoRun(on === true));
-      }
-      if (req.method === "POST" && url.pathname === "/api/agent/auto-plugin") {
-        const { on } = await body(req);
-        return send(res, 200, s.setAutoPlugin(on === true));
+      if (req.method === "POST" && url.pathname === "/api/agent/mode") {
+        const { mode } = await body(req);
+        return send(res, 200, await s.setMode(mode));
       }
       if (req.method === "POST" && url.pathname === "/api/agent/decide") {
         const { id, allow, remember } = await body(req);
@@ -1262,8 +1314,10 @@ async function handler(req, res, remote = null) {
           return { dir, name: path.basename(dir) }; // 설정 파일이 깨진 폴더: 누르면 이유가 나옵니다
         }
       });
-      return send(res, 200, { root: projects.root, recent, current: projectView() });
+      return send(res, 200, { root: projects.root, recent, current: projectView(cur) });
     }
+    if (!remote && url.searchParams.has("focus")) notifier.pcSeen = Date.now(); // PC에서 보고 있음
+    if (req.method === "GET" && url.pathname === "/api/projects/tabs") return send(res, 200, { tabs: projectTabs(), current: projects.current });
     if (req.method === "POST" && url.pathname === "/api/projects/root") {
       const { root } = await body(req);
       if (!root || !path.isAbsolute(root)) return send(res, 400, { error: "전체 경로를 넣어 주세요 (예: D:/Games)." });
@@ -1285,31 +1339,31 @@ async function handler(req, res, remote = null) {
       return send(res, 200, { ok: true, dir: p.dir });
     }
     if (req.method === "POST" && url.pathname === "/api/projects/close") {
-      projects.current = null;
-      writeJson(PROJECTS_FILE, projects);
+      const { dir } = await body(req);
+      if (dir || cur) closeProject(dir || cur);
       return send(res, 200, { ok: true });
     }
     // 파일 탐색기: 폴더 한 단계, 파일 내용, git 상태 (프로젝트 폴더 안만)
     if (req.method === "GET" && url.pathname === "/api/project/dir") {
-      if (!projects.current) return send(res, 400, { error: "먼저 프로젝트를 열어 주세요." });
-      return send(res, 200, { path: url.searchParams.get("path") ?? "", entries: listDir(projects.current, url.searchParams.get("path") ?? "") });
+      if (!cur) return send(res, 400, { error: "먼저 프로젝트를 열어 주세요." });
+      return send(res, 200, { path: url.searchParams.get("path") ?? "", entries: listDir(cur, url.searchParams.get("path") ?? "") });
     }
     if (req.method === "GET" && url.pathname === "/api/project/git") {
-      if (!projects.current) return send(res, 400, { error: "먼저 프로젝트를 열어 주세요." });
-      return send(res, 200, { status: await gitStatus(projects.current) });
+      if (!cur) return send(res, 400, { error: "먼저 프로젝트를 열어 주세요." });
+      return send(res, 200, { status: await gitStatus(cur) });
     }
     // 글 파일 저장. 연 뒤에 다른 곳에서 바뀌었으면(mtime 다름) 409로 알리고, force일 때만 덮어씁니다.
     if (req.method === "PUT" && url.pathname === "/api/project/file") {
-      if (!projects.current) return send(res, 400, { error: "먼저 프로젝트를 열어 주세요." });
+      if (!cur) return send(res, 400, { error: "먼저 프로젝트를 열어 주세요." });
       const { text, baseMtime, force } = await body(req, 3 * 1024 * 1024);
       if (typeof text !== "string") return send(res, 400, { error: "저장할 내용이 없습니다." });
-      const r = saveTextFile(projects.current, url.searchParams.get("path") ?? "", text, { baseMtime, force: force === true });
+      const r = saveTextFile(cur, url.searchParams.get("path") ?? "", text, { baseMtime, force: force === true });
       if (r.conflict) return send(res, 409, { error: "연 뒤에 다른 곳에서 이 파일이 바뀌었습니다.", mtime: r.mtime });
       return send(res, 200, { ok: true, mtime: r.mtime, size: r.size });
     }
     if (req.method === "GET" && url.pathname === "/api/project/file") {
-      if (!projects.current) return send(res, 400, { error: "먼저 프로젝트를 열어 주세요." });
-      const info = fileInfo(projects.current, url.searchParams.get("path") ?? "");
+      if (!cur) return send(res, 400, { error: "먼저 프로젝트를 열어 주세요." });
+      const info = fileInfo(cur, url.searchParams.get("path") ?? "");
       if (url.searchParams.get("meta") === "1") return send(res, 200, { size: info.size, mtime: info.mtime, kind: info.kind });
       if (info.kind === "text" && info.size > 2 * 1024 * 1024) return send(res, 413, { error: "2MB가 넘는 글 파일은 여기서 열지 않습니다." });
       res.writeHead(200, { "content-type": info.type, "content-length": info.size, "cache-control": "no-store", "x-content-type-options": "nosniff", "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; img-src data:" });
@@ -1317,11 +1371,11 @@ async function handler(req, res, remote = null) {
       return;
     }
     if (req.method === "POST" && url.pathname === "/api/project/import") {
-      if (!projects.current) return send(res, 400, { error: "먼저 프로젝트를 열어 주세요." });
+      if (!cur) return send(res, 400, { error: "먼저 프로젝트를 열어 주세요." });
       const b = await body(req);
       const t = tools.get(b.tool);
       if (!t) return send(res, 404, { error: "그런 도구가 없습니다." });
-      return send(res, 200, { ok: true, ...importOutput(projects.current, t.m, b) });
+      return send(res, 200, { ok: true, ...importOutput(cur, t.m, b) });
     }
 
     // 도구 직접 실행 (작업): 시작, 목록, 상태, 취소, 결과 파일
@@ -1414,6 +1468,12 @@ const remoteAccess = new RemoteAccess({
   saveSettings: () => writeJson(SETTINGS_FILE, settings),
   devicesFile: path.join(DATA, "remote-devices.json"),
   port: Number(process.env.MAKERHUB_REMOTE_PORT ?? 8775),
+});
+const notifier = new Notifier({
+  file: path.join(DATA, "notify.json"),
+  allowed: () => remoteAccess.allowed.map((a) => a.id),
+  url: () => `http://${HOST}:${PORT}/`,
+  desktop: process.env.MAKERHUB_PARENT_PIPE === "1",
 });
 // 휴대폰 미리보기 통로로 온 요청을 PC의 그 주소로 그대로 전달합니다 (openForPhone이 연 포트만).
 remoteAccess.preview = {

@@ -6,9 +6,10 @@
 // - 휴대폰 입구에서는 정해 둔 기능만 됩니다. 폴더 고르기 창, 로그인 창, 도구 붙이기, 이 설정 자체는 막습니다.
 //   터미널(PowerShell)은 사용자가 고른 대로 휴대폰에서도 보고 칠 수 있습니다 (허락한 기기만).
 import http from "node:http";
+import https from "node:https";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { readFileSync, writeFileSync, existsSync } from "node:fs";
-import { tailscaleStatus, tailscalePeers } from "./setup.mjs";
+import { tailscaleStatus, tailscalePeers, tailscaleCert } from "./setup.mjs";
 
 const PEER_TTL_MS = 30 * 1000; // 기기 목록을 다시 읽는 간격
 const PEER_MISS_MS = 3 * 1000; // 모르는 주소가 오면 이 간격보다 자주는 다시 읽지 않음
@@ -18,7 +19,7 @@ const sha = (s) => createHash("sha256").update(String(s)).digest();
 // 휴대폰에서 허락하는 API
 const ALLOW = [
   ["GET", /^\/api\/remote\/me$/],
-  ["GET", /^\/api\/projects$/],
+  ["GET", /^\/api\/projects(\/tabs)?$/],
   ["POST", /^\/api\/projects\/open$/],
   ["GET", /^\/api\/presets$/],
   ["GET", /^\/api\/project\/(dir|file|git)$/],
@@ -34,13 +35,15 @@ const ALLOW = [
   ["POST", /^\/api\/agent\/model$/],
   ["GET", /^\/api\/agent\/sessions$/],
   ["POST", /^\/api\/agent\/switch$/],
-  ["POST", /^\/api\/agent\/(send|stop|new|decide|auto-write|auto-run|auto-plugin|unqueue)$/],
+  ["POST", /^\/api\/agent\/(send|stop|new|decide|mode|unqueue)$/],
   ["POST", /^\/api\/agent\/attach$/], // 휴대폰 사진 붙이기 (경로로 붙이기·참고 폴더는 PC에서만)
   ["GET", /^\/api\/agent\/attach-file$/],
   ["POST", /^\/api\/agent\/refs$/], // 참고 폴더 (시스템 폴더 등은 허브가 막음)
   ["GET", /^\/api\/fs\/dirs$/], // PC 폴더 이름 둘러보기 (파일 내용은 안 줌)
   ["GET", /^\/api\/preview\/urls$/], // 터미널에 나온 주소 (화면은 따로 연 미리보기 통로로)
   ["POST", /^\/api\/preview\/(html|open)$/], // HTML 파일을 화면으로 보기, 브라우저 탭에서 주소 열기
+  ["GET", /^\/api\/notify\/info$/], // 알림 받기
+  ["POST", /^\/api\/notify\/(subscribe|unsubscribe|test)$/],
   ["GET", /^\/api\/pty\/(info|tabs|stream)$/], // 터미널 보기
   ["POST", /^\/api\/pty\/(new|close|input|resize|restart|run)$/], // 터미널 치기
 ];
@@ -65,7 +68,11 @@ export class RemoteAccess {
     // 허브 화면과도 주소(origin)가 달라 게임 코드가 허브의 승인·설정 API를 부를 수 없습니다.
     // { http(port, req, res), upgrade(port, req, socket, head) }는 index.mjs가 넣습니다.
     this.preview = null;
-    this.gates = new Map(); // PC 포트 → Promise<{ srv, port }>
+    this.gates = new Map(); // PC 포트(https면 "포트s") → Promise<{ srv, port }>
+    // https 입구: 홈 화면 앱과 알림은 https 주소에서만 됩니다. Tailscale에서 HTTPS를 켰을 때만 열립니다.
+    this.secure = null; // { srv, dns, port, tls }
+    this.secureWhy = null; // 못 연 이유
+    this.secureAt = 0;
   }
 
   // 허락한 기기인지 (미리보기 통로용)
@@ -75,21 +82,23 @@ export class RemoteAccess {
   }
 
   // PC의 포트 하나를 휴대폰에 보여 주는 통로. 같은 PC 포트는 늘 같은 통로 포트를 씁니다(게임 저장값 유지).
-  async openGate(target) {
+  // https 화면 안에는 https 화면만 넣을 수 있어서, https로 들어온 휴대폰에는 https 통로를 따로 엽니다.
+  async openGate(target, secure = false) {
     if (!this.bind || !this.preview) throw new Error("휴대폰 연결이 꺼져 있습니다.");
-    if (!this.gates.has(target)) {
-      const g = this.startGate(target);
-      this.gates.set(target, g);
-      g.catch(() => this.gates.delete(target));
+    const id = secure ? `${target}s` : target;
+    if (!this.gates.has(id)) {
+      const g = this.startGate(target, secure ? this.secure : null);
+      this.gates.set(id, g);
+      g.catch(() => this.gates.delete(id));
     }
-    return (await this.gates.get(target)).port;
+    return (await this.gates.get(id)).port;
   }
 
-  async startGate(target) {
+  async startGate(target, secure) {
     const { ip, name } = this.bind;
     let port = 0;
-    const okHost = (req) => [ip, name].some((x) => x && req.headers.host === `${x}:${port}`);
-    const srv = http.createServer(async (req, res) => {
+    const okHost = (req) => (secure ? [secure.dns] : [ip, name]).some((x) => x && req.headers.host === `${x}:${port}`);
+    const srv = (secure ? https : http).createServer(secure?.tls ?? {}, async (req, res) => {
       try {
         if (!okHost(req)) return res.writeHead(403, { "content-type": "text/plain; charset=utf-8" }).end("허용되지 않은 주소입니다.");
         if (!(await this.allowedPeer(req))) return res.writeHead(401, { "content-type": "text/plain; charset=utf-8" }).end("허락되지 않은 기기입니다. PC의 MakerHub [휴대폰] 창에서 이 기기를 체크해 주세요.");
@@ -112,7 +121,7 @@ export class RemoteAccess {
         srv.once("error", reject);
         srv.listen(p, ip, () => (srv.off("error", reject), resolve()));
       });
-    await listen(20000 + (target % 40000)).catch(() => listen(0)); // 이미 쓰는 포트면 빈 포트로
+    await listen(secure ? 60000 + (target % 5000) : 20000 + (target % 40000)).catch(() => listen(0)); // 이미 쓰는 포트면 빈 포트로
     port = srv.address().port;
     return { srv, port };
   }
@@ -159,7 +168,9 @@ export class RemoteAccess {
       ip: this.bind?.ip ?? null,
       name: this.bind?.name ?? null,
       port: this.bind?.port ?? this.conf.port,
-      url: this.bind ? `http://${this.bind.ip}:${this.bind.port}/m/` : null,
+      url: this.bind ? `${this.base}/m/` : null,
+      secure: Boolean(this.secure),
+      secureWhy: this.secureWhy,
       error: this.error,
       devices: [
         ...peers.map((p) => {
@@ -197,10 +208,74 @@ export class RemoteAccess {
     server.on("error", (e) => (this.error = e.message));
     this.server = server;
     this.bind = { ip, name, port };
+    this.handler = handler;
+    this.secureAt = 0;
+    this.startSecure();
+  }
+
+  // 휴대폰에서 열 주소의 앞부분. https가 되면 https로
+  get base() {
+    return this.secure ? `https://${this.secure.dns}:${this.secure.port}` : `http://${this.bind.ip}:${this.bind.port}`;
+  }
+
+  // https 입구를 엽니다. 아직 안 되면(Tailscale HTTPS가 꺼짐 등) 이유만 남기고, [휴대폰] 창이나 휴대폰 알림 화면을 열 때 다시 해 봅니다.
+  async startSecure() {
+    const http1 = this.server;
+    if (!http1 || this.secure || this.securing || Date.now() - this.secureAt < 10000) return;
+    this.securing = true;
+    this.secureAt = Date.now();
+    let srv = null;
+    try {
+      const { dns, tls } = await this.certificate();
+      if (!dns) return void (this.secureWhy = "off");
+      srv = https.createServer(tls, (req, res) => this.handler(req, res, this));
+      const port = this.bind.port + 1;
+      await new Promise((resolve, reject) => {
+        srv.once("error", reject);
+        srv.listen(port, this.bind.ip, resolve);
+      });
+      if (this.server !== http1) return void srv.close(); // 여는 동안 휴대폰 연결을 껐음
+      srv.on("error", (e) => console.log(`https 입구 오류: ${e.message}`));
+      this.secure = { srv, dns, port, tls };
+      this.secureWhy = null;
+      // 인증서는 90일짜리라 하루 두 번 새것을 확인합니다.
+      this.renew = setInterval(() => this.renewCert().catch((e) => console.log(e.message)), 12 * 3600 * 1000);
+      this.renew.unref();
+      console.log(`휴대폰 알림용 https 입구: ${this.base}/m/`);
+    } catch (e) {
+      srv?.close();
+      this.secureWhy = e.message;
+    } finally {
+      this.securing = false;
+    }
+  }
+
+  async certificate() {
+    const test = process.env.MAKERHUB_REMOTE_TLS; // 시험용 { dns, key, cert }
+    if (test) {
+      const { dns, ...tls } = JSON.parse(readFileSync(test, "utf8"));
+      return { dns, tls };
+    }
+    if (process.env.MAKERHUB_REMOTE_BIND) return {};
+    const dns = (await tailscaleStatus()).certDomain;
+    return dns ? { dns, tls: await tailscaleCert(dns) } : {};
+  }
+
+  async renewCert() {
+    const { dns, tls } = await this.certificate();
+    if (!dns || !this.secure) return;
+    this.secure.tls = tls;
+    this.secure.srv.setSecureContext(tls);
+    for (const [id, g] of this.gates) if (String(id).endsWith("s")) (await g).srv.setSecureContext(tls);
   }
 
   async stop() {
     const s = this.server;
+    const tls = this.secure?.srv;
+    this.secure = null;
+    clearInterval(this.renew);
+    tls?.close();
+    tls?.closeAllConnections();
     this.server = null;
     this.bind = null;
     const gates = [...this.gates.values()];
@@ -248,7 +323,7 @@ export class RemoteAccess {
     if (!this.server) throw new Error("먼저 휴대폰 연결을 켜 주세요.");
     const code = randomBytes(18).toString("base64url");
     this.pair = { hash: sha(code), expires: Date.now() + PAIR_TTL_MS };
-    return { expires: this.pair.expires, url: `http://${this.bind.ip}:${this.bind.port}/m/?pair=${code}` };
+    return { expires: this.pair.expires, url: `${this.base}/m/?pair=${code}` };
   }
 
   // QR을 연 기기(Tailscale 기기)를 체크합니다.
@@ -269,12 +344,14 @@ export class RemoteAccess {
 
   // 휴대폰 입구의 문지기. "pass"면 원래 처리로 넘기고, 아니면 여기서 답을 끝냅니다.
   async gate(req, res, url, send, serveStatic, readBody) {
-    const hosts = [`${this.bind.ip}:${this.bind.port}`];
-    if (this.bind.name) hosts.push(`${this.bind.name}:${this.bind.port}`);
+    const tls = Boolean(req.socket.encrypted);
+    if (!this.bind || (tls && !this.secure)) return send(res, 503, { error: "휴대폰 연결을 닫는 중입니다." }), "done";
+    const hosts = tls ? [`${this.secure.dns}:${this.secure.port}`] : [`${this.bind.ip}:${this.bind.port}`];
+    if (!tls && this.bind.name) hosts.push(`${this.bind.name}:${this.bind.port}`);
     // 다른 이름으로 들어온 요청(DNS 리바인딩 등)과 다른 사이트의 요청을 막습니다.
     if (!hosts.includes(String(req.headers.host ?? ""))) return send(res, 403, { error: "허용되지 않은 주소입니다." }), "done";
     const origin = req.headers.origin;
-    if (origin && !hosts.some((h) => origin === `http://${h}`)) return send(res, 403, { error: "허용되지 않은 출처입니다." }), "done";
+    if (origin && !hosts.some((h) => origin === `${tls ? "https" : "http"}://${h}`)) return send(res, 403, { error: "허용되지 않은 출처입니다." }), "done";
 
     const p = url.pathname;
     if (p === "/" || p === "/m") {

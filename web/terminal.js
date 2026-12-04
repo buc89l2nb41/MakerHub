@@ -22,7 +22,7 @@ document.addEventListener("keydown", (e) => {
 });
 
 async function termEnsure() {
-  if ($("#workbench").hidden || !P.data?.current || $("#term").hidden) return;
+  if ($("#workbench").hidden || !P.data?.current || $("#term").hidden || MH.hidden) return;
   if (!TM.mode) {
     const info = await api("/api/pty/info").catch(() => ({ available: false }));
     TM.mode = info.available && window.Terminal ? "pty" : "line";
@@ -253,7 +253,8 @@ function ptyConnect() {
     TM.term.reset();
   };
   ptyFitSoon();
-  setTimeout(() => TM.term.focus(), 50);
+  if (!TM.keepFocus) setTimeout(() => TM.term.focus(), 50);
+  TM.keepFocus = false;
 }
 
 function termDisconnect() {
@@ -281,7 +282,7 @@ $("#term-clear").addEventListener("click", () => {
 
 // 프로젝트가 바뀌면 그 프로젝트의 터미널에 다시 붙습니다.
 setInterval(() => {
-  if ($("#term").hidden || $("#workbench").hidden || !P.data?.current) return;
+  if ($("#term").hidden || $("#workbench").hidden || !P.data?.current || MH.hidden) return;
   if (TM.mode === "pty" && TM.project !== P.data.current.dir) ptyConnect();
 }, 1000);
 
@@ -318,7 +319,7 @@ function lineRender(ev) {
 async function linePoll() {
   clearTimeout(T.timer);
   T.timer = null;
-  if (TM.mode !== "line" || $("#workbench").hidden || !P.data?.current || $("#term").hidden) return;
+  if (TM.mode !== "line" || MH.hidden || $("#workbench").hidden || !P.data?.current || $("#term").hidden) return;
   if (T.project !== P.data.current.dir) {
     T.project = P.data.current.dir;
     T.after = 0;

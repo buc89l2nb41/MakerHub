@@ -71,7 +71,7 @@ async function openInBrowser(pcUrlOrPromise) {
     const r = await post("/api/preview/open", { url: pcUrl });
     showTab("browser");
     MB.input.value = pcUrl;
-    MB.phoneUrl = `http://${location.hostname}:${r.port}${r.path}`;
+    MB.phoneUrl = `${location.protocol}//${location.hostname}:${r.port}${r.path}`;
     MB.frame.hidden = false;
     MB.empty.hidden = true;
     MB.frame.src = MB.phoneUrl;

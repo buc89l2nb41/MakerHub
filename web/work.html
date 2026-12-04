@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>MakerHub</title>
+  <link rel="stylesheet" href="vendor/xterm.css">
+  <link rel="stylesheet" href="app.css?v=45">
+</head>
+<body>
+  <!-- 처음 화면: 프로젝트 목록 + 새 프로젝트 / 폴더 열기 -->
+  <div id="welcome" class="welcome" hidden></div>
+
+  <!-- 프로젝트를 연 뒤: 커서처럼 아이콘 막대 · 사이드바 · 본문 · 상태 막대 -->
+  <div id="workbench" class="workbench" hidden>
+    <!-- 보이지 않습니다. 위 탭 막대(index.html)가 이 단추들을 대신 누릅니다. -->
+    <header class="titlebar" hidden>
+      <button id="tb-phone" class="ghost" title="휴대폰 연결 (Tailscale)" onclick="openPhone()">휴대폰</button>
+      <button id="tb-term" class="ghost" title="터미널 창 (Ctrl+`)">터미널</button>
+      <button id="tb-agent" class="ghost" title="에이전트 창 (Ctrl+L)">에이전트</button>
+    </header>
+    <div class="wb">
+      <nav class="activity" aria-label="보기 고르기">
+        <button data-act="explorer" title="탐색기" aria-label="탐색기">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h6l2 2h8v12H4z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>
+        </button>
+        <button data-act="tools" title="도구" aria-label="도구">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="7" height="7" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.6"/><rect x="13" y="4" width="7" height="7" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.6"/><rect x="4" y="13" width="7" height="7" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M16.5 13.5v6M13.5 16.5h6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+        </button>
+      </nav>
+      <aside class="sidebar">
+        <section id="side-explorer" class="side-panel">
+          <div class="side-head"><span>탐색기</span><button id="x-refresh" class="icon" title="다시 읽기">↻</button></div>
+          <div id="x-tree" class="x-tree"></div>
+        </section>
+        <section id="side-tools" class="side-panel" hidden>
+          <div class="side-head"><span>도구</span><button id="add-browse" class="icon" title="플러그인 관리 (붙이기·떼기·점검)">+</button></div>
+          <div id="tool-list" class="tool-list"></div>
+          <div id="load-errors" class="side-errors"></div>
+        </section>
+      </aside>
+      <main class="main">
+        <section id="main-explorer" class="main-panel">
+          <div id="x-view" class="x-view"></div>
+        </section>
+        <section id="main-preview" class="main-panel" hidden aria-label="미리보기">
+          <div class="pv-bar">
+            <button id="pv-reload" class="icon" title="새로고침">↻</button>
+            <input id="pv-url" class="pv-url" spellcheck="false" placeholder="http://localhost:포트" title="Enter로 이동 (이 PC의 localhost 주소만)">
+            <button id="pv-external" class="ghost" title="PC의 기본 브라우저로 열기">브라우저로 열기</button>
+            <button id="pv-close" class="icon" title="닫기 (실행 중인 것은 터미널에서 계속 돎)">×</button>
+          </div>
+          <iframe id="pv-frame" class="pv-frame" title="화면 보기" allow="fullscreen; gamepad; autoplay; clipboard-read; clipboard-write"></iframe>
+        </section>
+        <section id="main-tools" class="main-panel" hidden>
+          <div id="tool-cards" class="tool-cards"></div>
+          <div id="views" class="views" hidden></div>
+        </section>
+        <section id="term" class="term" hidden aria-label="터미널">
+          <div class="term-head">
+            <span>터미널</span><span id="term-tabs" class="term-tabs"></span><span id="term-cwd" class="term-cwd"></span>
+            <span class="grow"></span>
+            <button id="term-to-agent" class="ghost" title="고른 글(없으면 마지막 화면)을 에이전트 입력칸에 붙입니다">에이전트에게</button>
+            <button id="term-restart" class="ghost" title="PowerShell을 끄고 새로 켭니다 (실행 중인 프로그램도 꺼짐)">다시 시작</button>
+            <button id="term-clear" class="icon" title="화면 지우기">⌫</button>
+            <button id="term-close" class="icon" title="닫기 (Ctrl+`)">×</button>
+          </div>
+          <div id="term-xterm" class="term-xterm"></div>
+          <div id="term-out" class="term-out"></div>
+          <div class="term-in"><span id="term-prompt" class="term-prompt">PS&gt;</span><textarea id="term-input" rows="1" spellcheck="false" autocomplete="off" placeholder="명령 (Enter 실행, ↑↓ 이전 명령)"></textarea></div>
+        </section>
+      </main>
+      <aside id="agent" class="agent" aria-label="에이전트">
+        <div class="ag-head">
+          <span>에이전트</span>
+          <select id="ag-engine" title="에이전트 엔진"></select>
+          <span id="ag-model-box"></span>
+          <span class="grow"></span>
+          <button id="ag-refresh" class="icon" title="엔진 상태 다시 보기">↻</button>
+          <button id="ag-account" class="icon" title="AI 설정 (로그인)" onclick="openSetup()">⚙</button>
+          <button id="ag-list-btn" class="icon" title="대화 목록">☰</button>
+          <button id="ag-new" class="icon" title="새 대화">＋</button>
+        </div>
+        <div id="ag-title" class="ag-title"></div>
+        <div id="ag-list" class="ag-list" hidden></div>
+        <div id="ag-hint" class="ag-hint" hidden></div>
+        <div id="ag-log" class="ag-log"></div>
+        <div id="ag-working" class="ag-working" hidden><span class="ag-spin"></span><b>작업 중</b><span id="ag-working-time" class="ag-working-time"></span><span id="ag-working-last" class="ag-working-last"></span><button id="ag-stop" class="ag-stop" title="지금 작업 멈추기">멈추기</button></div>
+        <div id="ag-queue" class="ag-queue" hidden></div>
+        <div class="ag-compose">
+          <div id="ag-refs" class="ag-chips" hidden></div>
+          <div id="ag-attach" class="ag-chips" hidden></div>
+          <textarea id="ag-input" rows="3" placeholder="프로젝트에 대해 물어보거나 시킵니다 (Enter 보내기, Shift+Enter 줄바꿈)"></textarea>
+          <div class="ag-compose-bar"><select id="ag-mode" class="ag-mode"></select><span class="grow"></span><button id="ag-add-file" class="icon" title="그림·파일 붙이기 (끌어다 놓기, Ctrl+V도 됨)">📎</button><button id="ag-add-ref" class="icon" title="참고 폴더 추가 (에이전트가 그 폴더를 읽을 수 있게)">📁</button><button id="ag-send" class="primary">보내기</button></div>
+        </div>
+      </aside>
+    </div>
+    <footer class="statusbar"><span id="sb-left"></span><span class="grow"></span><span id="sb-right"></span></footer>
+  </div>
+
+  <script>
+    // 작업 화면은 프로젝트 탭(index.html) 안에서만 씁니다.
+    if (window.top === window.self) location.replace("/");
+  </script>
+  <script src="m/pj.js?v=1"></script>
+  <script>PJ.dir = new URLSearchParams(location.search).get("project") ?? "";</script>
+  <script src="vendor/xterm.js"></script>
+  <script src="vendor/addon-fit.js"></script>
+  <script src="vendor/qrcode.js"></script>
+  <script src="m/toolform.js?v=2"></script>
+  <script src="app.js?v=15"></script>
+  <script src="project.js?v=17"></script>
+  <script src="agent.js?v=33"></script>
+  <script src="terminal.js?v=11"></script>
+  <script src="preview.js?v=3"></script>
+  <script src="setup.js?v=13"></script>
+  <script src="phone.js?v=3"></script>
+  <script src="plugins.js?v=7"></script>
+</body>
+</html>

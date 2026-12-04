@@ -9,6 +9,7 @@ import path from "node:path";
 import { randomBytes, createHash } from "node:crypto";
 import { Shadow, swapPaths } from "./shadow.mjs";
 import { killTree } from "./sys.mjs";
+import { autoCommand, autoBackup, autoPrompt, MODES } from "./auto.mjs";
 
 const IS_WIN = process.platform === "win32";
 
@@ -172,11 +173,6 @@ const ATTACH_MAX = 20 * 1024 * 1024;
 const IMAGE_EXT = new Set([".png", ".jpg", ".jpeg", ".webp", ".gif"]);
 const SEEN_IMAGE_MAX = 10 * 1024 * 1024;
 
-// 터미널 명령 자동 승인을 켜도 계속 묻는 명령: 지우기·옮기기·덮어쓰기, git 기록 되돌리기·올리기, 배포, 전역 설치,
-// 프로세스 끄기, 관리자 권한·시스템 설정, 받은 글을 그대로 실행하기
-export const RISKY_TERMINAL_CMD =
-  /\b(Remove-Item|ri|rm|rmdir|rd|del|erase|Move-Item|mv|move|mi|Rename-Item|ren|rni|Copy-Item|cp|copy|cpi|xcopy|robocopy|Set-Content|Add-Content|Clear-Content|Out-File|Clear-Item|Format-Volume|format|diskpart|Stop-Computer|Restart-Computer|shutdown|Stop-Process|kill|taskkill|Set-ExecutionPolicy|Invoke-Expression|iex|Start-Process|saps|runas|sudo|reg|bcdedit|netsh|icacls|takeown|attrib|winget|choco|scoop|setx|schtasks|sc)\b|\bgit\s+(push|reset|clean|checkout|restore|rebase|stash|branch\s+-D|rm)\b|\b(npm|pnpm|yarn)(\.cmd)?\s+(publish|unpublish|(install|i|add|uninstall|remove)\b.*\s(-g|--global)\b)|\s-rf?\b|\s-Force\b|\s-Recurse\b|\[(System\.)?IO\.File\]|(^|[^2=])>(?!\s*\$?null)/i;
-
 export class AgentSession {
   constructor(projectDir, hub) {
     this.dir = projectDir;
@@ -190,14 +186,15 @@ export class AgentSession {
     this.seq = 0;
     this.ids = { claude: null, cursor: null };
     this.engine = "claude";
+    this.mode = "ask";
     this.child = null;
     this.approvals = new Map(); // id → { resolve, tool, input }
     this.load();
   }
 
-  // 프로젝트마다: 지금 대화 번호와 "프로젝트 안 파일은 자동 승인" 설정
+  // 프로젝트마다: 지금 대화 번호와 실행 방식
   writeState(current) {
-    const text = JSON.stringify({ current, autoWrite: this.autoWrite === true, autoRun: this.autoRun === true, autoPlugin: this.autoPlugin === true });
+    const text = JSON.stringify({ current, mode: this.mode });
     writeFileSync(this.stateFile, text);
     this.stateText = text;
   }
@@ -213,31 +210,70 @@ export class AgentSession {
     }
   }
 
-  // 파일 자동 승인: 프로젝트 안 파일 만들기·고치기·지우기를 묻지 않습니다. 지운 파일은 보관함에 남깁니다.
-  setAutoWrite(on) {
-    this.autoWrite = on === true;
+  // 실행 방식 (Cursor의 Run Mode처럼 4단계, 프로젝트마다)
+  //   ask: 매번 묻기 / safe: 안전한 일은 바로, 위험한 일만 묻기 / skip: 묻지 않고 위험한 일은 건너뛰기 / all: 전부 실행
+  // 바꿀 때 이미 떠 있던 승인 창도 새 방식으로 정리합니다.
+  async setMode(mode) {
+    if (!MODES.includes(mode)) throw new Error("없는 실행 방식입니다.");
+    this.mode = mode;
     try {
       this.writeState(this.conv?.id ?? null);
     } catch {}
-    return { autoWrite: this.autoWrite };
+    for (const [id, a] of [...this.approvals]) {
+      const v = await this.autoVerdict(a.tool, a.input, a.plugin);
+      if (!v || !this.approvals.delete(id)) continue;
+      this.push({ kind: "approval-result", id, allow: v.allow, by: "auto" });
+      a.resolve(v.allow);
+    }
+    if (!this.child) this.drainSoon();
+    return { mode: this.mode };
   }
 
-  // 터미널 명령 자동 승인: terminal_run을 묻지 않고 실행합니다. RISKY_TERMINAL_CMD에 걸리는 명령은 계속 묻습니다.
-  setAutoRun(on) {
-    this.autoRun = on === true;
-    try {
-      this.writeState(this.conv?.id ?? null);
-    } catch {}
-    return { autoRun: this.autoRun };
+  // null이면 사람에게 물음. 아니면 { allow, reason }
+  async autoVerdict(tool, input, plugin) {
+    const mode = this.mode;
+    if (mode === "ask") return null;
+    const file = input?.file_path ?? input?.notebook_path;
+    const run = (ev) => {
+      this.push({ kind: "auto", tool, ...ev });
+      return { allow: true };
+    };
+    const skip = (what, why) => {
+      this.push({ kind: "skip", what: String(what).slice(0, 500), why });
+      return { allow: false, reason: `묻지 않는 실행 방식이라 건너뛰었습니다: ${why}. 우회하지 말고 다음 일로 넘어간 뒤, 마지막에 건너뛴 일로 알려 주세요.` };
+    };
+    // 위험한 일: safe는 묻고, skip은 건너뛰고, all은 실행합니다. never는 all에서도 하지 않는 일입니다.
+    const risky = (what, why, ev, never) => (mode === "safe" ? null : mode === "all" && !never ? run(ev) : skip(what, why));
+    if (plugin) {
+      const name = `${plugin.pluginName} · ${plugin.toolTitle}`;
+      const ev = { tool: "plugin", plugin: name };
+      if (plugin.paid) return risky(name, "돈이 드는 도구", ev, true);
+      if (plugin.external) return risky(name, "비용을 알 수 없는 외부 프로그램의 도구", ev, true);
+      return run(ev);
+    }
+    if (tool === "terminal_run") {
+      const command = String(input?.command ?? "");
+      const ev = { command: command.slice(0, 500) };
+      const v = autoCommand(command, this.dir, { pid: process.pid, port: new URL(this.hub.url()).port });
+      if (v.skip) return risky(command, v.skip, ev, v.never);
+      if (v.needBackup && !(await this.backup())) return risky(command, "지우거나 옮기면 되돌릴 수 없음 (git 저장소가 아니라 백업을 못 함)", ev);
+      return run(ev);
+    }
+    if (file) {
+      const ev = { file: path.resolve(this.dir, String(file)) };
+      return this.autoWritable(file) ? run(ev) : risky(file, "프로젝트 밖이나 기록 폴더의 파일 바꾸기", ev);
+    }
+    if (tool === "AskUserQuestion") return risky(tool, "사용자가 자리에 없을 수 있어 답할 수 없음. 가장 알맞은 쪽으로 정해서 진행하세요", {}, true);
+    return risky(tool, "승인 없이 쓸 수 없는 도구", { command: tool });
   }
 
-  // 플러그인 자동 승인: 무료 플러그인 도구(MapSmith 등)를 묻지 않고 실행합니다. 유료 도구는 계속 묻습니다.
-  setAutoPlugin(on) {
-    this.autoPlugin = on === true;
-    try {
-      this.writeState(this.conv?.id ?? null);
-    } catch {}
-    return { autoPlugin: this.autoPlugin };
+  // 한 번 일할 때마다 시작할 때(또는 처음 지우기 전에) 한 번 백업합니다.
+  backup() {
+    this.backedUp ??= autoBackup(this.dir).then((id) => {
+      if (id) this.push({ kind: "info", text: `시작하기 전 파일 상태를 백업했습니다 (git ${id}).` });
+      return id;
+    });
+    return this.backedUp;
   }
 
   get trashDir() {
@@ -259,7 +295,7 @@ export class AgentSession {
 
   // 자동 승인해도 되는 파일인가: 연 폴더 안이고, MakerHub·git 기록 폴더가 아닌 것
   autoWritable(file) {
-    if (!this.autoWrite || !file) return false;
+    if (this.mode === "ask" || !file) return false;
     const root = path.resolve(this.dir).toLowerCase();
     const f = path.resolve(this.dir, String(file)).toLowerCase();
     if (!f.startsWith(root + path.sep)) return false;
@@ -295,9 +331,9 @@ export class AgentSession {
     try {
       const st = JSON.parse(readFileSync(this.stateFile, "utf8"));
       current = st.current;
-      this.autoWrite = st.autoWrite === true;
-      this.autoRun = st.autoRun === true;
-      this.autoPlugin = st.autoPlugin === true;
+      // 예전에는 파일·명령·플러그인 셋으로 나뉘어 있었습니다. 셋 다 켜 두었던 프로젝트만 켜진 것으로 봅니다.
+      const on = st.auto ?? (st.autoWrite === true && st.autoRun === true && st.autoPlugin === true);
+      this.mode = MODES.includes(st.mode) ? st.mode : on ? "skip" : "ask";
     } catch {}
     if (!current || !existsSync(path.join(this.convDir, `${current}.json`))) current = this.list()[0]?.id ?? null;
     if (current) this.open(current);
@@ -527,7 +563,7 @@ export class AgentSession {
       return;
     }
     if (!list.length) return;
-    // 자동 승인: 프로젝트 안에서 만들고 고친 파일은 바로 옮깁니다 (지운 파일은 계속 물음).
+    // 자동 승인: 프로젝트 안에서 바뀐 파일은 바로 옮깁니다.
     // 지운 파일은 보관함에 먼저 복사해 두고 지웁니다.
     const auto = list.filter((c) => this.autoWritable(c.rel));
     this.trashStamp = null;
@@ -545,6 +581,16 @@ export class AgentSession {
       }
     }
     list = list.filter((c) => !auto.includes(c));
+    if (this.mode === "skip" || this.mode === "all") {
+      for (const c of list) {
+        try {
+          this.shadow.revert(c);
+        } catch {}
+        (this.cursorRejected ??= []).push(c.rel);
+        this.push({ kind: "skip", what: c.rel, why: "기록 폴더의 파일 바꾸기" });
+      }
+      return;
+    }
     if (!list.length) return;
     this.push({ kind: "info", text: `Cursor가 파일 ${list.length}개를 바꿨습니다. 아직 프로젝트에는 적용되지 않았습니다. 하나씩 승인하면 적용됩니다.` });
     for (const c of list) {
@@ -622,6 +668,7 @@ export class AgentSession {
     const ev = { seq: ++this.seq, t: Date.now(), ...e };
     this.events.push(ev);
     if (this.events.length > 600) this.events.splice(0, this.events.length - 600);
+    this.hub.onEvent?.(this, ev);
     return ev;
   }
 
@@ -657,9 +704,7 @@ export class AgentSession {
       pending: [...this.approvals.keys()],
       queue: this.queueView(),
       refs: this.refs ?? [],
-      autoWrite: this.autoWrite === true,
-      autoRun: this.autoRun === true,
-      autoPlugin: this.autoPlugin === true,
+      mode: this.mode,
     };
   }
 
@@ -678,17 +723,6 @@ export class AgentSession {
 
   // 승인 도구(MCP)가 부릅니다. 사람이 고를 때까지 기다립니다.
   requestApproval(tool, input, extra = {}) {
-    // 프로젝트 안 파일 쓰기는 자동 승인을 켜 두었으면 묻지 않습니다 (지우기·명령·바깥 폴더는 계속 물음).
-    const file = input?.file_path ?? input?.notebook_path;
-    if (["Edit", "Write", "MultiEdit", "NotebookEdit"].includes(tool) && this.autoWritable(file)) {
-      this.push({ kind: "auto", tool, file: path.resolve(this.dir, String(file)) });
-      return Promise.resolve(true);
-    }
-    // 터미널 명령은 자동 승인을 켜 두었고 위험한 명령이 아니면 묻지 않습니다.
-    if (tool === "terminal_run" && this.autoRun === true && input?.command && !RISKY_TERMINAL_CMD.test(String(input.command))) {
-      this.push({ kind: "auto", tool, command: String(input.command).slice(0, 500) });
-      return Promise.resolve(true);
-    }
     const id = randomBytes(6).toString("hex");
     this.push({ kind: "approval", id, tool, input: trimInput(input), ...extra });
     return new Promise((resolve) => {
@@ -705,6 +739,7 @@ export class AgentSession {
         },
         tool,
         input,
+        plugin: extra.plugin,
       });
     });
   }
@@ -723,11 +758,6 @@ export class AgentSession {
 
   // 플러그인 도구 승인 (허브가 approval-request에서 부름). info = { key, paid, ... }
   async approvePluginCall(input, info) {
-    // 자동 승인을 켜 두었으면 무료 도구는 묻지 않습니다 (유료는 늘 사람이 승인).
-    if (!info.paid && this.autoPlugin === true) {
-      this.push({ kind: "auto", tool: "plugin", plugin: `${info.pluginName} · ${info.toolTitle}` });
-      return true;
-    }
     if (!info.paid && this.allowedPluginTools?.has(info.key)) {
       this.push({ kind: "info", text: `${info.pluginName} · ${info.toolTitle}: 이 대화에서 계속 허락한 도구라 바로 실행합니다.` });
       return true;
@@ -791,6 +821,11 @@ export class AgentSession {
         sendText = `[MakerHub 알림] 지난번 변경 중 사용자가 거절해서 적용되지 않고 원래대로 돌아간 파일: ${[...new Set(this.cursorRejected)].join(", ")}\n\n${sendText}`;
         this.cursorRejected = [];
       }
+    }
+    if (this.mode !== "ask") {
+      sendText += autoPrompt(this.mode);
+      this.backedUp = null;
+      await this.backup();
     }
     const spec = engine === "claude" ? this.claudeSpec(st.path, sendText) : this.cursorSpec(sendText);
     const child = spawn(spec.cmd, spec.args, {
@@ -869,7 +904,8 @@ export class AgentSession {
   }
 
   claudeSpec(exe, text) {
-    const mcpConfig = path.join(this.hub.dataDir, "agent-mcp.json");
+    const mcpConfig = path.join(this.hub.dataDir, "agent-mcp", `${this.key}.json`);
+    mkdirSync(path.dirname(mcpConfig), { recursive: true });
     writeFileSync(
       mcpConfig,
       JSON.stringify({
@@ -890,7 +926,7 @@ export class AgentSession {
       "--permission-mode", "default",
       // terminal_run은 허브가 실행 직전에 승인 카드를 띄우므로 여기서는 묻지 않게 둡니다 (두 번 묻지 않게).
       "--allowedTools", "Read,Glob,Grep,LS,mcp__makerhub__plugin_list,mcp__makerhub__plugin_wait,mcp__makerhub__terminal_run,mcp__makerhub__terminal_wait,mcp__makerhub__terminal_read",
-      "--disallowedTools", "Bash,BashOutput,KillShell,WebFetch,WebSearch,Task,NotebookEdit",
+      "--disallowedTools", "Bash,BashOutput,KillShell,WebFetch,WebSearch,Task,NotebookEdit,AskUserQuestion",
       "--permission-prompt-tool", "mcp__makerhub__approve",
       "--mcp-config", mcpConfig,
       "--strict-mcp-config",

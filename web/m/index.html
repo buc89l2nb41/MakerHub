@@ -6,15 +6,20 @@
   <meta name="theme-color" content="#181818">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="MakerHub">
+  <link rel="manifest" href="app.webmanifest">
+  <link rel="apple-touch-icon" href="icon-256.png">
   <title>MakerHub</title>
   <link rel="stylesheet" href="/vendor/xterm.css">
-  <link rel="stylesheet" href="m.css?v=26">
+  <link rel="stylesheet" href="m.css?v=30">
 </head>
 <body>
   <header class="m-top">
     <button id="m-back" class="m-icon" hidden aria-label="뒤로">‹</button>
     <span id="m-title" class="m-title">MakerHub</span>
     <span class="grow"></span>
+    <button id="m-other" class="m-other" hidden></button>
+    <button id="m-bell" class="m-bell" aria-label="알림">🔔</button>
     <span id="m-net" class="m-net" title="연결 상태"></span>
   </header>
   <main id="m-main" class="m-main"><p class="msg" id="m-boot">불러오는 중…</p></main>
@@ -50,11 +55,13 @@
     <button data-tab="term">터미널</button>
     <button data-tab="browser">브라우저</button>
   </nav>
+  <script src="pj.js?v=1"></script>
   <script src="/vendor/xterm.js"></script>
   <script src="/vendor/addon-fit.js"></script>
   <script src="toolform.js?v=2"></script>
   <script src="mterm.js?v=6"></script>
-  <script src="mprev.js?v=4"></script>
-  <script src="m.js?v=40"></script>
+  <script src="mprev.js?v=5"></script>
+  <script src="mnotify.js?v=1"></script>
+  <script src="m.js?v=44"></script>
 </body>
 </html>

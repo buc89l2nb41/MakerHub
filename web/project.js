@@ -34,8 +34,8 @@ function renderProject() {
 }
 
 async function openProjectDir(dir) {
-  await post("/api/projects/open", { dir });
-  await loadProject();
+  const r = await post("/api/projects/open", { dir });
+  await parent.MHShell.opened(r.dir);
 }
 
 // ---------- 처음 화면: 가운데 프로젝트 목록 ----------
@@ -121,7 +121,7 @@ function newProjectDialog() {
     msg.textContent = "만드는 중…";
     try {
       if (rootIn.value.trim() && rootIn.value.trim() !== P.data.root) await post("/api/projects/root", { root: rootIn.value.trim() });
-      await post("/api/projects/create", {
+      const made = await post("/api/projects/create", {
         name: name.value,
         slug: slug.value.trim(),
         oneLine: oneLine.value,
@@ -131,7 +131,7 @@ function newProjectDialog() {
         git: git.checked,
       });
       dlg.close();
-      await loadProject();
+      await parent.MHShell.opened(made.dir);
     } catch (err) {
       msg.className = "msg bad";
       msg.textContent = err.message;
@@ -329,7 +329,7 @@ function renderExplorer() {
   box.scrollTop = top;
 }
 
-const fileUrl = (p) => `/api/project/file?path=${encodeURIComponent(p)}`;
+const fileUrl = (p) => pj(`/api/project/file?path=${encodeURIComponent(p)}`);
 const fmtTime = (ms) => new Date(ms).toLocaleString("ko-KR");
 
 async function renderViewer() {
@@ -514,6 +514,7 @@ function confirmLeave() {
   if (!X.edit?.dirty) return true;
   return confirm("저장하지 않은 내용이 있습니다. 버리고 넘어갈까요?");
 }
+window.mhDirty = () => Boolean(X.edit?.dirty);
 window.addEventListener("beforeunload", (e) => {
   if (X.edit?.dirty) {
     e.preventDefault();
@@ -533,8 +534,6 @@ function renderWorkbench(cur) {
     xLoad();
   }
   const nameOf = (list, id) => list.find((x) => x.id === id)?.name ?? id;
-  $("#tb-project").textContent = c.name;
-  $("#tb-project").title = cur.dir;
   $("#sb-left").textContent = c.kind === "plugin" ? `플러그인 작업 폴더   ${cur.dir}` : c.kind === "folder" ? cur.dir : `${nameOf(P.presets.profiles, c.profile)} · ${nameOf(P.presets.genres, c.genre)} · ${nameOf(P.presets.engines, c.engine)}   ${cur.dir}`;
   (async () => {
     await xRefresh().catch(() => {});
@@ -549,12 +548,6 @@ $("#x-refresh").addEventListener("click", async () => {
   await xRefresh().catch(() => {});
   renderExplorer();
   if (!X.edit?.dirty) renderViewer(); // 고치던 내용은 지우지 않습니다
-});
-$("#tb-close").addEventListener("click", async () => {
-  if (!confirmLeave()) return;
-  X.edit = null;
-  await post("/api/projects/close");
-  await loadProject();
 });
 
 // 파일을 고르지 않았을 때 본문: 최소한의 안내만
@@ -585,7 +578,7 @@ function emptyState() {
 
 // 다른 창에서 파일을 고치고 돌아오면 다시 읽습니다.
 window.addEventListener("focus", async () => {
-  if (!X.dir || $("#workbench").hidden) return;
+  if (!X.dir || $("#workbench").hidden || MH.hidden) return;
   await xRefresh().catch(() => {});
   renderExplorer();
 });
@@ -682,7 +675,10 @@ function importCard(config) {
   );
 }
 
-loadProject().catch((e) => {
+loadProject().then(() => {
+  const p = parent.MHShell.takePrompt?.(PJ.dir);
+  if (p) agentPrefill(p);
+}).catch((e) => {
   $("#welcome").hidden = false;
   $("#welcome").replaceChildren(h("p", { class: "msg bad" }, `허브에 연결하지 못했습니다: ${e.message}`));
 });

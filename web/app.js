@@ -41,6 +41,20 @@ function store(k, v) {
   }
 }
 
+// 다른 프로젝트 탭을 보는 동안(hidden)에는 허브에 묻지 않습니다. 탭 막대(shell.js)가 mhActive를 부릅니다.
+const MH = { hidden: false };
+window.mhActive = (on) => {
+  const back = on && MH.hidden;
+  MH.hidden = !on;
+  if (!on) termDisconnect();
+  else if (back) {
+    refresh();
+    agentPoll();
+    TM.keepFocus = !$("#term").hidden; // 쓰던 입력칸을 터미널이 뺏지 않게
+    termEnsure();
+  }
+};
+
 async function api(path, opts = {}) {
   const res = await fetch(path, {
     method: opts.method ?? (opts.body ? "POST" : "GET"),
@@ -338,7 +352,7 @@ async function pullLogs(t) {
 
 let refreshing = false;
 async function refresh() {
-  if (refreshing) return;
+  if (refreshing || MH.hidden) return;
   refreshing = true;
   try {
     const data = await api("/api/tools");

@@ -89,7 +89,7 @@ async function approve(args) {
     });
     const r = await res.json();
     if (!res.ok) return deny(r.error ?? "승인 요청이 실패해 거절합니다.");
-    return r.allow ? { behavior: "allow", updatedInput: args.input ?? {} } : deny("사용자가 거절했습니다. 다른 방법을 묻거나 제안해 주세요.");
+    return r.allow ? { behavior: "allow", updatedInput: args.input ?? {} } : deny(r.reason ?? "사용자가 거절했습니다. 다른 방법을 묻거나 제안해 주세요.");
   } catch (e) {
     return deny(`승인을 받지 못해 거절합니다: ${e.message}`);
   }

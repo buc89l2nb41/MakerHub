@@ -161,9 +161,6 @@ function setupDialog(engines) {
       "에이전트 창은 이 PC에 있는 Claude Code나 Cursor Agent를 그대로 씁니다. 한 번 로그인하면 계속 유지되고, 로그인 정보는 각 프로그램이 저장합니다(MakerHub는 보관하지 않음). 나중에 처음 화면의 [AI 로그인 설정]에서 다시 열 수 있습니다.",
     ),
     list,
-    autoWriteBox(),
-    autoRunBox(),
-    autoPluginBox(),
     note,
     h("div", { class: "dlg-actions" }, recheck, h("span", { class: "grow" }), h("button", { onclick: finish }, "나중에 하기"), h("button", { class: "primary", onclick: finish }, "완료")),
   );
@@ -172,96 +169,6 @@ function setupDialog(engines) {
   document.body.append(dlg);
   render(engines);
   dlg.showModal();
-}
-
-// 설정 창의 "파일 자동 승인" (연 프로젝트마다 따로 기억)
-function autoWriteBox() {
-  if ($("#workbench")?.hidden !== false || !P.data?.current) return null;
-  const box = h("input", { type: "checkbox" });
-  const msg = h("p", { class: "msg" });
-  api("/api/agent/state?after=999999999")
-    .then((s) => (box.checked = s.autoWrite === true))
-    .catch(() => {});
-  box.addEventListener("change", async () => {
-    try {
-      box.checked = (await post("/api/agent/auto-write", { on: box.checked })).autoWrite;
-      msg.textContent = box.checked ? "켰습니다. 이 프로젝트에서는 파일을 바꿀 때 묻지 않습니다." : "껐습니다. 파일을 바꿀 때마다 묻습니다.";
-    } catch (e) {
-      box.checked = !box.checked;
-      msg.textContent = e.message;
-    }
-  });
-  return h(
-    "div",
-    { class: "setup-row setup-auto" },
-    h(
-      "div",
-      { class: "setup-main" },
-      h("label", { class: "setup-name" }, box, " 파일 자동 승인", h("span", { class: "setup-badge" }, P.data.current.config?.name ?? "이 프로젝트")),
-      h("p", { class: "msg" }, "켜면 에이전트가 이 프로젝트 폴더 안에서 파일을 만들고, 고치고, 지울 때 묻지 않고 바로 적용합니다. 지운 파일은 MakerHub 보관함(data/agent-trash)에 먼저 복사해 둡니다. 프로젝트 바깥 폴더, .makerhub·.git, 플러그인 실행은 계속 묻습니다."),
-      msg,
-    ),
-  );
-}
-
-// 설정 창의 "터미널 명령 자동 승인" (연 프로젝트마다 따로 기억)
-function autoRunBox() {
-  if ($("#workbench")?.hidden !== false || !P.data?.current) return null;
-  const box = h("input", { type: "checkbox" });
-  const msg = h("p", { class: "msg" });
-  api("/api/agent/state?after=999999999")
-    .then((s) => (box.checked = s.autoRun === true))
-    .catch(() => {});
-  box.addEventListener("change", async () => {
-    try {
-      box.checked = (await post("/api/agent/auto-run", { on: box.checked })).autoRun;
-      msg.textContent = box.checked ? "켰습니다. 이 프로젝트에서는 보통 명령을 묻지 않고 실행합니다." : "껐습니다. 명령을 실행할 때마다 묻습니다.";
-    } catch (e) {
-      box.checked = !box.checked;
-      msg.textContent = e.message;
-    }
-  });
-  return h(
-    "div",
-    { class: "setup-row setup-auto" },
-    h(
-      "div",
-      { class: "setup-main" },
-      h("label", { class: "setup-name" }, box, " 터미널 명령 자동 승인", h("span", { class: "setup-badge" }, P.data.current.config?.name ?? "이 프로젝트")),
-      h("p", { class: "msg" }, "켜면 에이전트가 터미널에서 명령(npm.cmd run dev 등)을 실행할 때 묻지 않고 바로 실행합니다. 지우기·옮기기·덮어쓰기, git push·reset 같은 되돌리기, 전역 설치, 프로그램 끄기, 관리자 권한 같은 위험한 명령은 계속 묻습니다."),
-      msg,
-    ),
-  );
-}
-
-// 설정 창의 "플러그인 자동 승인" (연 프로젝트마다 따로 기억). 유료 도구는 계속 묻습니다.
-function autoPluginBox() {
-  if ($("#workbench")?.hidden !== false || !P.data?.current) return null;
-  const box = h("input", { type: "checkbox" });
-  const msg = h("p", { class: "msg" });
-  api("/api/agent/state?after=999999999")
-    .then((s) => (box.checked = s.autoPlugin === true))
-    .catch(() => {});
-  box.addEventListener("change", async () => {
-    try {
-      box.checked = (await post("/api/agent/auto-plugin", { on: box.checked })).autoPlugin;
-      msg.textContent = box.checked ? "켰습니다. 이 프로젝트에서는 무료 플러그인 도구를 묻지 않고 실행합니다." : "껐습니다. 플러그인 도구를 실행할 때마다 묻습니다.";
-    } catch (e) {
-      box.checked = !box.checked;
-      msg.textContent = e.message;
-    }
-  });
-  return h(
-    "div",
-    { class: "setup-row setup-auto" },
-    h(
-      "div",
-      { class: "setup-main" },
-      h("label", { class: "setup-name" }, box, " 플러그인 자동 승인", h("span", { class: "setup-badge" }, P.data.current.config?.name ?? "이 프로젝트")),
-      h("p", { class: "msg" }, "켜면 에이전트가 MapSmith 같은 무료 플러그인 도구를 부를 때 묻지 않고 바로 실행합니다. 돈이 드는(유료) 도구는 켜 두어도 계속 묻습니다."),
-      msg,
-    ),
-  );
 }
 
 // 처음 화면의 [AI 로그인 설정]에서 다시 엽니다.

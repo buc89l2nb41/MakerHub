@@ -90,18 +90,35 @@ function showNotAllowed(e) {
 // ---------- 처음: 프로젝트 목록 ----------
 async function showHome() {
   M.view = "home";
+  $("#m-other").hidden = true;
   clearTimeout(M.timer);
   mbShow(false);
   title("프로젝트", false);
   $("#m-tabs").hidden = true;
   put(main, h("p", { class: "msg" }, "불러오는 중…"));
   try {
-    const d = await api("/api/projects");
+    const [d, { tabs }] = await Promise.all([api("/api/projects"), api("/api/projects/tabs")]);
+    if (M.view !== "home") return;
     setNet(true);
-    const items = d.recent;
+    const items = d.recent.filter((r) => !tabs.some((t) => sameDir(t.dir, r.dir)));
     put(
       main,
-      h("div", { class: "m-head" }, "최근 프로젝트"),
+      tabs.length ? h("div", { class: "m-head" }, "열린 프로젝트") : null,
+      tabs.length
+        ? h(
+            "div",
+            { class: "m-list" },
+            tabs.map((t) =>
+              h(
+                "button",
+                { class: "m-item", onclick: () => openProject(t.dir) },
+                h("span", { class: "t" }, h("b", {}, t.name), h("small", {}, t.dir)),
+                t.pending ? h("span", { class: "m-ask" }, "승인 필요") : t.running ? h("span", { class: "msg" }, "일하는 중") : null,
+              ),
+            ),
+          )
+        : null,
+      items.length || !tabs.length ? h("div", { class: "m-head" }, "최근 프로젝트") : null,
       items.length
         ? h(
             "div",
@@ -111,22 +128,49 @@ async function showHome() {
                 "button",
                 { class: "m-item", onclick: () => openProject(r.dir) },
                 h("span", { class: "t" }, h("b", {}, r.name ?? "(이름 없음)"), h("small", {}, r.dir)),
-                d.current?.dir === r.dir ? h("span", { class: "msg" }, "열림") : null,
               ),
             ),
           )
-        : h("p", { class: "msg" }, "PC에서 먼저 프로젝트를 만들거나 열어 주세요."),
+        : tabs.length
+          ? null
+          : h("p", { class: "msg" }, "PC에서 먼저 프로젝트를 만들거나 열어 주세요."),
     );
   } catch (e) {
     handleErr(e);
   }
 }
 
+const sameDir = (a, b) => String(a).toLowerCase() === String(b).toLowerCase();
+// 이 휴대폰이 보는 프로젝트를 정합니다. PC가 다른 탭을 봐도 바뀌지 않습니다. 쓰던 글은 프로젝트마다 따로 둡니다.
+function setProject(cur) {
+  M.drafts ??= {};
+  if (M.cur) M.drafts[M.cur.dir] = M.draft;
+  M.draft = M.drafts[cur.dir] ?? "";
+  M.cur = cur;
+  PJ.dir = cur.dir;
+  store.set("mh.project", cur.dir);
+}
+
+// 다른 프로젝트의 에이전트가 승인을 기다리면 위에 알립니다.
+async function checkOthers() {
+  const b = $("#m-other");
+  if (M.view !== "project" || !M.cur || document.hidden) return (b.hidden = true);
+  try {
+    const { tabs } = await api("/api/projects/tabs");
+    const ask = tabs.filter((t) => t.pending && !sameDir(t.dir, M.cur.dir));
+    b.hidden = !ask.length || M.view !== "project";
+    b.textContent = ask.length === 1 ? `${ask[0].name} 승인 필요` : `프로젝트 ${ask.length}개 승인 필요`;
+    b.onclick = () => (ask.length === 1 ? ((M.tab = "agent"), openProject(ask[0].dir)) : showHome());
+  } catch {}
+}
+setInterval(checkOthers, 5000);
+
 async function openProject(dir) {
   try {
-    await post("/api/projects/open", { dir });
-    const d = await api("/api/projects");
-    M.cur = d.current;
+    const r = await post("/api/projects/open", { dir });
+    const d = await api(`/api/projects?project=${encodeURIComponent(r.dir)}`);
+    setProject(d.current);
+    $("#m-other").hidden = true;
     M.view = "project";
     M.after = 0;
     M.dir = "";
@@ -194,7 +238,7 @@ function renderAgent() {
   // 사진 붙이기: 고른 사진을 허브에 올리고, 보낼 때 에이전트에게 같이 넘깁니다.
   let attach = [];
   const chips = h("div", { class: "ag-chips" });
-  const attachUrl = (name) => `/api/agent/attach-file?name=${encodeURIComponent(name)}`;
+  const attachUrl = (name) => pj(`/api/agent/attach-file?name=${encodeURIComponent(name)}`);
   const drawChips = () => put(chips, ...attach.map((x, i) => h("span", { class: "ag-chip" }, x.image ? h("img", { src: attachUrl(x.name), alt: "" }) : x.label, h("button", { onclick: () => ((attach = attach.filter((_, j) => j !== i)), drawChips()) }, "×"))));
   const picker = h("input", { type: "file", accept: "image/*", multiple: true, hidden: true });
   picker.onchange = async () => {
@@ -213,7 +257,25 @@ function renderAgent() {
   };
   const photo = h("button", { title: "사진 붙이기", onclick: () => picker.click() }, "📎");
   const newBtn = h("button", {}, "새 대화");
-  const setBtn = h("button", { title: "에이전트 설정 (파일·명령·플러그인 자동 승인)", onclick: () => renderAgentSettings() }, "설정");
+  // 실행 방식 (PC와 같은 네 단계, 이 프로젝트만)
+  const modeSel = h("select", { class: "ag-mode", title: "실행 방식" }, RUN_MODES.map(([id, name]) => h("option", { value: id }, name)));
+  modeSel.onchange = async () => {
+    const mode = modeSel.value;
+    const [, name, help] = RUN_MODES.find(([id]) => id === mode);
+    try {
+      if (mode !== "all" || confirm(`전부 실행으로 바꿀까요?
+
+${help}`)) {
+        agentEls.mode = (await post("/api/agent/mode", { mode })).mode;
+        log.append(h("div", { class: "ag-note" }, `실행 방식: ${name}. ${help}`));
+        log.scrollTop = log.scrollHeight;
+      }
+    } catch (e) {
+      handleErr(e);
+    }
+    modeSel.blur();
+    drawMode(agentEls.mode);
+  };
   const model = h("select", { class: "m-model" });
   const convSel = h("select", { class: "m-model" });
   convSel.onchange = async () => {
@@ -276,8 +338,8 @@ function renderAgent() {
   const working = h("div", { class: "ag-working", hidden: true }, h("span", { class: "ag-spin" }), h("b", {}, "작업 중"), h("span", { class: "ag-working-time" }), h("span", { class: "ag-working-last" }), stopBtn);
   const queueBox = h("div", { class: "ag-queue", hidden: true });
   clearInterval(agentEls?.tick);
-  agentEls = { sel, model, convSel, conv: null, log, box, send, cur: null, items: new Map(), running: false, drawRefs, working, queueBox, steps: null, turnStart: null, lastStep: "" };
-  put(main, h("div", { class: "ag" }, h("div", { class: "ag-top" }, convSel, newBtn, setBtn), h("div", { class: "ag-top" }, sel, model), log, working, queueBox, refsRow, chips, h("div", { class: "ag-compose" }, photo, folderBtn, picker, box, send)));
+  agentEls = { modeSel, mode: null, sel, model, convSel, conv: null, log, box, send, cur: null, items: new Map(), running: false, drawRefs, working, queueBox, steps: null, turnStart: null, lastStep: "" };
+  put(main, h("div", { class: "ag" }, h("div", { class: "ag-top" }, convSel, newBtn), h("div", { class: "ag-top" }, sel, model), log, working, queueBox, refsRow, chips, h("div", { class: "ag-compose" }, photo, folderBtn, picker, box, send), h("div", { class: "ag-mode-row" }, "실행 방식", modeSel)));
   drawRefs();
   log.addEventListener("scroll", () => log.scrollTop < 80 && loadOlderPhone());
   loadPhoneConvs(convSel);
@@ -573,7 +635,7 @@ function addEvent(ev) {
       A.seenBox = h("div", { class: "ag-seen" }, h("div", { class: "ag-seen-head" }, "에이전트가 본 그림"), A.seenThumbs);
       A.log.append(A.seenBox);
     }
-    const src = `/api/agent/attach-file?name=${encodeURIComponent(ev.name)}`;
+    const src = pj(`/api/agent/attach-file?name=${encodeURIComponent(ev.name)}`);
     A.seenThumbs.append(h("a", { href: src, target: "_blank", rel: "noopener" }, h("img", { src, alt: ev.label, class: "ag-thumb", loading: "lazy" })));
     return;
   }
@@ -582,11 +644,15 @@ function addEvent(ev) {
     A.turnStart = ev.t;
     A.lastStep = "시작하는 중";
   }
-  if (ev.kind === "user") A.log.append(h("div", { class: "ag-user" }, ev.text, ...(ev.refs ?? []).map((d) => h("div", { class: "ag-ref-line" }, "📁 " + (d.split(/[\\/]/).filter(Boolean).pop() ?? d))), ...(ev.files ?? []).filter((f) => f.image).map((f) => h("img", { src: `/api/agent/attach-file?name=${encodeURIComponent(f.name)}`, alt: f.label, class: "ag-thumb" }))));
+  if (ev.kind === "user") A.log.append(h("div", { class: "ag-user" }, ev.text, ...(ev.refs ?? []).map((d) => h("div", { class: "ag-ref-line" }, "📁 " + (d.split(/[\\/]/).filter(Boolean).pop() ?? d))), ...(ev.files ?? []).filter((f) => f.image).map((f) => h("img", { src: pj(`/api/agent/attach-file?name=${encodeURIComponent(f.name)}`), alt: f.label, class: "ag-thumb" }))));
   else if (ev.kind === "tool") {
     const label = `${STEP_LABEL[ev.name] ?? ev.name} ${relPath(ev.detail)}`.trim();
     A.lastStep = label;
     addStep(h("div", { class: "ag-tool" }, label), label);
+  } else if (ev.kind === "skip") {
+    const label = `건너뜀 · ${ev.what} (${ev.why})`;
+    A.lastStep = label;
+    addStep(h("div", { class: "ag-tool skip" }, label), label);
   } else if (ev.kind === "auto" && ev.tool === "plugin") {
     const label = `자동 승인 · 플러그인 ${ev.plugin ?? ""}`;
     A.lastStep = label;
@@ -684,8 +750,10 @@ function addEvent(ev) {
 async function pollAgent(fresh = false) {
   clearTimeout(M.timer);
   if (M.view !== "project" || M.tab !== "agent" || !agentEls) return;
+  const from = agentEls;
   try {
     const s = await api(`/api/agent/state?after=${M.after}&limit=${M_PAGE}${fresh ? "&fresh=1" : ""}`);
+    if (from !== agentEls) return; // 그사이 다른 프로젝트로 바꿨으면 앞 프로젝트의 답은 버립니다
     setNet(true);
     const A = agentEls;
     // PC나 다른 곳에서 대화를 바꿨으면 다시 그립니다.
@@ -719,6 +787,7 @@ async function pollAgent(fresh = false) {
     drawWorking();
     A.send.textContent = s.running ? "대기열에" : "보내기";
     drawQueue(s.queue);
+    drawMode(s.mode);
     M.timer = setTimeout(pollAgent, s.running || s.pending?.length ? 700 : 2500);
   } catch (e) {
     handleErr(e, () => (M.timer = setTimeout(pollAgent, 3000)));
@@ -726,7 +795,7 @@ async function pollAgent(fresh = false) {
 }
 
 // ---------- 파일 (보기 전용) ----------
-const fileUrl = (p) => `/api/project/file?path=${encodeURIComponent(p)}`;
+const fileUrl = (p) => pj(`/api/project/file?path=${encodeURIComponent(p)}`);
 async function renderFiles() {
   title(M.cur?.config?.name ?? "파일", true);
   const crumbs = h("div", { class: "crumbs" }, h("button", { onclick: () => ((M.dir = ""), (M.file = null), renderFiles()) }, "프로젝트"));
@@ -826,62 +895,19 @@ async function pickPcFolder(p) {
   }
 }
 
-// 에이전트 설정: 파일 자동 승인 (이 프로젝트)
-async function renderAgentSettings() {
-  clearTimeout(M.timer);
-  const box = h("input", { type: "checkbox" });
-  const msg = h("p", { class: "msg" });
-  const runBox = h("input", { type: "checkbox" });
-  const runMsg = h("p", { class: "msg" });
-  const plugBox = h("input", { type: "checkbox" });
-  const plugMsg = h("p", { class: "msg" });
-  try {
-    const st = await api("/api/agent/state?after=999999999");
-    box.checked = st.autoWrite === true;
-    runBox.checked = st.autoRun === true;
-    plugBox.checked = st.autoPlugin === true;
-  } catch {}
-  plugBox.addEventListener("change", async () => {
-    try {
-      plugBox.checked = (await post("/api/agent/auto-plugin", { on: plugBox.checked })).autoPlugin;
-      plugMsg.textContent = plugBox.checked ? "켰습니다. 이 프로젝트에서는 무료 플러그인 도구를 묻지 않고 실행합니다." : "껐습니다. 플러그인 도구를 실행할 때마다 묻습니다.";
-    } catch (e) {
-      plugBox.checked = !plugBox.checked;
-      plugMsg.textContent = e.message;
-    }
-  });
-  runBox.addEventListener("change", async () => {
-    try {
-      runBox.checked = (await post("/api/agent/auto-run", { on: runBox.checked })).autoRun;
-      runMsg.textContent = runBox.checked ? "켰습니다. 이 프로젝트에서는 보통 명령을 묻지 않고 실행합니다." : "껐습니다. 명령을 실행할 때마다 묻습니다.";
-    } catch (e) {
-      runBox.checked = !runBox.checked;
-      runMsg.textContent = e.message;
-    }
-  });
-  box.addEventListener("change", async () => {
-    try {
-      box.checked = (await post("/api/agent/auto-write", { on: box.checked })).autoWrite;
-      msg.textContent = box.checked ? "켰습니다. 이 프로젝트에서는 파일을 바꿀 때 묻지 않습니다." : "껐습니다. 파일을 바꿀 때마다 묻습니다.";
-    } catch (e) {
-      box.checked = !box.checked;
-      msg.textContent = e.message;
-    }
-  });
-  put(
-    main,
-    h("div", { class: "m-head" }, "에이전트 설정"),
-    h("label", { class: "m-set-row" }, box, h("b", {}, "파일 자동 승인")),
-    h("p", { class: "msg" }, `${M.cur?.config?.name ?? "이 프로젝트"} 폴더 안에서 파일을 만들고, 고치고, 지울 때 묻지 않고 바로 적용합니다. 지운 파일은 PC의 MakerHub 보관함에 먼저 복사해 둡니다. 프로젝트 바깥 폴더, .makerhub·.git, 플러그인 실행은 계속 묻습니다.`),
-    msg,
-    h("label", { class: "m-set-row" }, runBox, h("b", {}, "터미널 명령 자동 승인")),
-    h("p", { class: "msg" }, "에이전트가 터미널에서 명령(npm.cmd run dev 등)을 실행할 때 묻지 않고 바로 실행합니다. 지우기·옮기기·덮어쓰기, git push·reset 같은 되돌리기, 전역 설치, 프로그램 끄기, 관리자 권한 같은 위험한 명령은 계속 묻습니다."),
-    runMsg,
-    h("label", { class: "m-set-row" }, plugBox, h("b", {}, "플러그인 자동 승인")),
-    h("p", { class: "msg" }, "에이전트가 MapSmith 같은 무료 플러그인 도구를 부를 때 묻지 않고 바로 실행합니다. 돈이 드는(유료) 도구는 켜 두어도 계속 묻습니다."),
-    plugMsg,
-    h("div", { class: "row" }, h("button", { class: "primary", onclick: () => renderAgent() }, "돌아가기")),
-  );
+// 실행 방식: Cursor의 Run Mode처럼 네 단계
+const RUN_MODES = [
+  ["ask", "매번 묻기", "파일을 바꾸거나 명령을 실행할 때마다 묻습니다."],
+  ["safe", "안전한 것만 자동", "파일 고치기, 보통 명령, 무료 플러그인은 바로 합니다. 프로젝트 밖 파일, git push·reset, 배포, 유료 도구처럼 위험한 일만 묻습니다."],
+  ["skip", "위험하면 건너뛰기", "승인 창이 뜨지 않습니다. 위험한 일과 유료 도구는 건너뛰고 다음 일로 넘어갑니다. 걸어 두고 잘 때 알맞습니다."],
+  ["all", "전부 실행", "승인 창이 뜨지 않고 위험한 일도 모두 실행합니다(프로젝트 밖 파일 지우기, git push 포함). 되돌리지 못할 수 있습니다. 유료 도구, 드라이브나 프로젝트 통째로 지우기, PC·MakerHub 끄기만 건너뜁니다."],
+];
+function drawMode(mode) {
+  const b = agentEls?.modeSel;
+  if (!b || !mode) return;
+  agentEls.mode = mode;
+  if (document.activeElement !== b) b.value = mode;
+  b.className = `ag-mode ${mode}`;
 }
 
 // ---------- 도구 ----------
@@ -1026,9 +1052,16 @@ async function start() {
   }
   try {
     await api("/api/remote/me");
-    const d = await api("/api/projects");
+    // 보던 프로젝트가 아직 열려 있으면 그것부터, 아니면 PC에서 마지막으로 본 프로젝트
+    // 알림을 눌러 들어왔으면 그 프로젝트부터
+    const open = new URLSearchParams(location.search).get("open");
+    if (open) history.replaceState(null, "", "/m/");
+    const last = open || store.get("mh.project");
+    notifyStart();
+    let d = last ? await api(`/api/projects?project=${encodeURIComponent(last)}`) : null;
+    if (!d?.current || d.current.error) d = await api("/api/projects");
     if (d.current && !d.current.error) {
-      M.cur = d.current;
+      setProject(d.current);
       M.view = "project";
       showTab(M.tab);
     } else showHome();

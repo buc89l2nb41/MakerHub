@@ -71,6 +71,23 @@ async function openPhone() {
         h("label", { class: "ph-switch" }, sw, h("span", {}, "휴대폰 연결")),
       ),
     ];
+    if (st?.running)
+      parts.push(
+        h(
+          "div",
+          { class: "setup-row" },
+          h(
+            "div",
+            { class: "setup-main" },
+            h("div", { class: "setup-name" }, "휴대폰 알림", h("span", { class: `setup-badge ${st.secure ? "ok" : "need"}` }, st.secure ? "쓸 수 있음" : "준비 필요")),
+            st.secure
+              ? h("p", { class: "msg" }, "휴대폰에서 위 주소를 열고 오른쪽 위 🔔를 누르면 순서대로 안내합니다.")
+              : st.secureWhy === "off"
+                ? h("p", { class: "msg" }, h("a", { href: "https://login.tailscale.com/admin/dns", target: "_blank", rel: "noopener" }, "Tailscale 관리 페이지"), " 맨 아래 HTTPS Certificates에서 [Enable HTTPS]를 한 번 눌러 주세요. 켜면 여기가 저절로 바뀝니다.")
+                : h("p", { class: "msg" }, st.secureWhy ?? "준비하는 중입니다. 처음에는 1분쯤 걸릴 수 있습니다."),
+          ),
+        ),
+      );
     if (st?.running && qr) {
       let svg = "";
       try {

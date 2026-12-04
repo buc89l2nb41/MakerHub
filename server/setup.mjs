@@ -32,6 +32,7 @@ export function tailscaleStatus() {
           backend: s.BackendState ?? null,
           name: (self.DNSName ?? "").replace(/\.$/, "") || self.HostName || null,
           ips: self.TailscaleIPs ?? [],
+          certDomain: s.CertDomains?.[0] ?? null, // Tailscale 관리 페이지에서 HTTPS를 켰을 때만 있음
         });
       } catch {
         // 서비스가 꺼져 있으면 JSON 대신 오류 글이 나옵니다.
@@ -43,6 +44,20 @@ export function tailscaleStatus() {
 
 // 이 계정 Tailscale에 붙은 다른 기기 목록. 휴대폰 입구는 이 목록에서 허락한 기기만 들여보냅니다.
 // 시험할 때는 MAKERHUB_FAKE_PEERS(JSON 배열)로 가짜 목록을 줄 수 있습니다.
+// 이 PC의 Tailscale 이름(….ts.net)으로 된 인증서. 휴대폰 알림에는 https 주소가 있어야 합니다.
+// 열쇠를 파일로 남기지 않고 바로 받습니다. 처음 받을 때는 1분쯤 걸릴 수 있고, 갱신은 Tailscale이 합니다.
+export function tailscaleCert(domain) {
+  return new Promise((resolve, reject) =>
+    execFile(findTailscale(), ["cert", "--cert-file", "-", "--key-file", "-", domain], { windowsHide: true, timeout: 120000, encoding: "utf8" }, (err, out, stderr) => {
+      const pem = String(out).match(/-----BEGIN [^-]+-----[\s\S]+?-----END [^-]+-----/g) ?? [];
+      const key = pem.find((x) => x.includes("PRIVATE KEY"));
+      const cert = pem.filter((x) => x.includes("BEGIN CERTIFICATE")).join("\n");
+      if (err || !key || !cert) return reject(new Error(`Tailscale 인증서를 받지 못했습니다: ${String(stderr || err?.message || "").trim().slice(0, 200)}`));
+      resolve({ key, cert });
+    }),
+  );
+}
+
 export function tailscalePeers() {
   if (process.env.MAKERHUB_FAKE_PEERS) {
     try {
