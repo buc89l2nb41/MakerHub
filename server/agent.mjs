@@ -80,8 +80,23 @@ function run(cmd, args, timeout = 15000, extraEnv = {}) {
 
 // 로그인 상태 (30초 캐시). 계정 정보는 화면에 넘기지 않습니다.
 let engineCache = { at: 0, value: null };
+// 로그인 확인은 CLI를 실행해야 해서 1초 넘게 걸립니다. 화면을 열 때는 마지막으로 안 상태를 바로 주고, 새 확인은 뒤에서 합니다.
+export function engineStatusNow(force = false) {
+  const last = engineCache.value;
+  if (last && !force && Date.now() - engineCache.at < 30000) return last;
+  engineCheck ??= checkEngines().finally(() => (engineCheck = null));
+  if (!last) return engineCheck; // 허브를 막 켠 때만 기다림
+  engineCheck.catch(() => {});
+  return last;
+}
+
+let engineCheck = null;
 export async function engineStatus(force = false) {
   if (!force && engineCache.value && Date.now() - engineCache.at < 30000) return engineCache.value;
+  return checkEngines();
+}
+
+async function checkEngines() {
   const claude = findClaude();
   const cursor = findCursor();
   const value = {
@@ -118,6 +133,19 @@ const SYSTEM_PROMPT = [
 ].join("\n");
 
 // ---------- 대화 하나 (프로젝트 하나) ----------
+// 답은 몇 글자씩 조각으로 들어옵니다. 저장하거나 처음 보여 줄 때는 이어진 조각을 하나로 합칩니다.
+// (조각째 세면 답 몇 번 만에 저장 한도가 차서 앞 대화가 사라집니다)
+const MAX_EVENTS = 5000;
+function packText(events) {
+  const out = [];
+  for (const e of events) {
+    const p = out.at(-1);
+    if (e.kind === "text" && p?.kind === "text") out[out.length - 1] = { ...p, seq: e.seq, text: p.text + e.text };
+    else out.push(e);
+  }
+  return out;
+}
+
 // ---------- 모델 고르기 ----------
 // Claude Code는 모델 목록 명령이 없어서, CLI가 받는 짧은 이름(늘 최신 모델을 가리킴)을 씁니다.
 export const CLAUDE_MODELS = [
@@ -351,6 +379,13 @@ export class AgentSession {
     this.engine = v.engine ?? this.engine;
     this.events = (v.events ?? []).filter((e) => e.kind !== "approval" || e.status !== "pending");
     this.seq = this.events.at(-1)?.seq ?? 0;
+    // 작업 중에 허브가 꺼졌던 대화는 마지막 메시지 뒤에 끝 표시가 없습니다. 멈췄다고 적어 둡니다.
+    const lastUser = this.events.findLastIndex((e) => e.kind === "user");
+    if (lastUser >= 0 && !this.events.slice(lastUser).some((e) => e.kind === "done")) {
+      const t = this.events.at(-1).t;
+      this.events.push({ seq: ++this.seq, t, kind: "error", text: "MakerHub가 꺼져서 이 작업이 중간에 멈췄습니다. 이어서 하려면 다시 말해 주세요." });
+      this.events.push({ seq: ++this.seq, t, kind: "done", result: "stopped" });
+    }
     try {
       this.writeState(id);
     } catch {}
@@ -370,13 +405,18 @@ export class AgentSession {
   }
 
   save() {
+    clearTimeout(this.saveTimer);
+    this.saveTimer = null;
     if (!this.events.some((e) => e.kind === "user")) return; // 아직 아무 말도 안 한 대화는 남기지 않습니다
     try {
       mkdirSync(this.convDir, { recursive: true });
+      // 쓰는 도중에 꺼져도 대화가 깨지지 않게, 다 쓴 다음 바꿔 넣습니다.
+      const tmp = `${this.convFile(this.conv.id)}.tmp`;
       writeFileSync(
-        this.convFile(this.conv.id),
-        JSON.stringify({ id: this.conv.id, title: this.conv.title, created: this.conv.created, updated: Date.now(), engine: this.engine, ids: this.ids, refs: this.refs ?? [], events: this.events.slice(-400) }, null, 1),
+        tmp,
+        JSON.stringify({ id: this.conv.id, title: this.conv.title, created: this.conv.created, updated: Date.now(), engine: this.engine, ids: this.ids, refs: this.refs ?? [], events: packText(this.events).slice(-MAX_EVENTS) }, null, 1),
       );
+      renameSync(tmp, this.convFile(this.conv.id));
     } catch {}
   }
 
@@ -667,32 +707,35 @@ export class AgentSession {
   push(e) {
     const ev = { seq: ++this.seq, t: Date.now(), ...e };
     this.events.push(ev);
-    if (this.events.length > 600) this.events.splice(0, this.events.length - 600);
+    if (this.events.length > MAX_EVENTS * 4) this.events = packText(this.events).slice(-MAX_EVENTS);
     this.hub.onEvent?.(this, ev);
+    // 작업 중에도 2초마다 저장합니다. 허브가 갑자기 꺼져도 그때까지의 대화는 남습니다.
+    this.saveTimer ??= setTimeout(() => this.save(), 2000);
     return ev;
   }
 
   // 처음 열 때(after=0)는 최근 limit개만 줍니다 (오래된 것은 위로 올리면 older로). 답 중간에서 자르지 않게
   // 사용자 메시지에서 시작하도록 조금 더 앞에서 자릅니다.
-  pageStart(end, limit) {
+  pageStart(events, end, limit) {
     let start = Math.max(0, end - limit);
-    while (start > 0 && this.events[start]?.kind !== "user" && end - start < limit + 300) start--;
+    while (start > 0 && events[start]?.kind !== "user" && end - start < limit * 2) start--;
     return start;
   }
 
   older(before, limit = 150) {
-    const end = this.events.findIndex((e) => e.seq >= Number(before));
-    const stop = end < 0 ? this.events.length : end;
-    const start = this.pageStart(stop, Math.max(20, Math.min(500, Number(limit) || 150)));
-    return { events: this.events.slice(start, stop), hasMore: start > 0 };
+    const all = packText(this.events);
+    const end = all.findIndex((e) => e.seq >= Number(before));
+    const stop = end < 0 ? all.length : end;
+    const start = this.pageStart(all, stop, Math.max(20, Math.min(500, Number(limit) || 150)));
+    return { events: all.slice(start, stop), hasMore: start > 0 };
   }
 
   view(after = 0, limit = 0) {
-    let events = this.events.filter((e) => e.seq > after);
+    let events = after ? this.events.filter((e) => e.seq > after) : packText(this.events);
     let hasMore = false;
-    if (!after && limit > 0 && this.events.length > limit) {
-      const start = this.pageStart(this.events.length, limit);
-      events = this.events.slice(start);
+    if (!after && limit > 0 && events.length > limit) {
+      const start = this.pageStart(events, events.length, limit);
+      events = events.slice(start);
       hasMore = start > 0;
     }
     return {
@@ -799,8 +842,8 @@ export class AgentSession {
     this.engine = engine;
     // 그림·참고 폴더는 이 메시지 하나에만 붙습니다. 다음 메시지에는 다시 붙여야 합니다.
     this.refs = [];
-    this.save();
     this.push({ kind: "user", engine, model: this.hub.model?.(engine) || null, text, refs, files: files.map((f) => ({ name: f.name, label: f.name.replace(/^[a-z0-9]+-[0-9a-f]{6}-/, ""), image: IMAGE_EXT.has(path.extname(f.name).toLowerCase()) })) });
+    this.save(); // 보낸 메시지는 바로 저장합니다
     let sendText = text;
     const notes = [];
     if (files.length) notes.push("사용자가 붙인 파일 (Read로 열어 보세요. 그림도 열 수 있습니다):", ...files.map((f) => `- ${f.abs}`));

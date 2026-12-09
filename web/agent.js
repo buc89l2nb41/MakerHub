@@ -1,6 +1,7 @@
 // 에이전트 창 (작업 화면 오른쪽). app.js의 h, $, api, post를 씁니다.
 // 허브의 /api/agent/* 를 짧은 간격으로 읽어 새 사건(event)만 그립니다.
-const AG_PAGE = 150; // 처음에 보여 줄 대화 사건 수 (위로 올리면 더 불러옴)
+const AG_FIRST = 20; // 처음에 보여 줄 대화 사건 수 (빨리 켜지게 조금만)
+const AG_PAGE = 100; // 위로 올릴 때 더 불러오는 수
 const A = { attach: [], refs: [], conv: null, after: 0, engines: null, engine: store("makerhub.agent.engine") || "claude", running: false, items: new Map(), curText: null, timer: null, project: null };
 
 const TOOL_LABEL = { mcp__makerhub__terminal_run: "명령 실행", mcp__makerhub__terminal_read: "터미널 출력 보기", mcp__makerhub__terminal_wait: "승인·결과 기다림", mcp__makerhub__plugin_wait: "승인·결과 기다림", mcp__makerhub__plugin_call: "플러그인 실행", mcp__makerhub__plugin_list: "플러그인 목록 보기", Read: "읽음", Glob: "파일 찾기", Grep: "내용 찾기", LS: "목록", Edit: "고치기", Write: "쓰기", MultiEdit: "여러 곳 고치기", read: "읽음", glob: "파일 찾기", grep: "내용 찾기", ls: "목록" };
@@ -19,7 +20,7 @@ document.addEventListener("keydown", (e) => {
   }
 });
 
-// 아주 작은 글 꾸미기: ``` 코드 블록, `코드`, **굵게**, 줄바꿈. 나머지는 글 그대로 (HTML은 넣지 않음).
+// 답 글 꾸미기는 m/md.js가 합니다. 여기는 코드 블록의 [복사]와 [터미널에서 실행]입니다.
 const SHELL_LANG = /^(powershell|pwsh|ps1?|shell|sh|bash|zsh|cmd|bat|console|terminal)$/i;
 const RISKY_CMD = /\b(Remove-Item|rm|rmdir|rd|del|erase|Format-Volume|format|Stop-Computer|Restart-Computer|shutdown|Clear-Content|Set-ExecutionPolicy|reg\s+delete)\b|\bgit\s+(push|reset|clean|checkout\s+--)|\bnpm\s+publish\b|\s-rf?\b|\s-Force\b|\s-Recurse\b/i;
 
@@ -77,27 +78,7 @@ function codeBlock(lang, code) {
 }
 
 function renderRich(el, text) {
-  // 글과 ```언어\n코드``` 블록을 차례로 나눕니다. 답이 오는 중이라 닫히지 않은 블록도 끝까지 코드로 봅니다.
-  const out = [];
-  const para = (part) => {
-    if (!part.trim()) return;
-    const p = h("div", { class: "ag-p" });
-    for (const seg of part.replace(/^\n+|\n+$/g, "").split(/(`[^`\n]+`|\*\*[^*\n]+\*\*)/)) {
-      if (!seg) continue;
-      if (seg.startsWith("`") && seg.endsWith("`")) p.append(codeNode(seg.slice(1, -1)));
-      else if (seg.startsWith("**") && seg.endsWith("**")) p.append(h("b", {}, ...localLinkNodes(seg.slice(2, -2))));
-      else p.append(...localLinkNodes(seg));
-    }
-    out.push(p);
-  };
-  let last = 0;
-  for (const m of text.matchAll(/```([^\n`]*)\n([\s\S]*?)(?:\n?```|$)/g)) {
-    para(text.slice(last, m.index));
-    out.push(codeBlock(m[1] ?? "", m[2].replace(/\n$/, "")));
-    last = m.index + m[0].length;
-  }
-  para(text.slice(last));
-  el.replaceChildren(...out);
+  el.replaceChildren(...mdNodes(text, { code: codeNode, block: codeBlock, local: localLinkNodes }));
 }
 
 function agentScrollBottom(force) {
@@ -256,7 +237,7 @@ function agentAppend(ev) {
     closeSteps();
     A.lastStep = "답을 쓰는 중";
     if (!A.curText) {
-      A.curText = { el: h("div", { class: "ag-msg ai" }), text: "" };
+      A.curText = { el: h("div", { class: "ag-msg ai md" }), text: "" };
       log.append(A.curText.el);
     }
     A.curText.text += ev.text;
@@ -503,7 +484,7 @@ async function agentPoll(fresh = false) {
     $("#ag-log").replaceChildren();
   }
   try {
-    let s = await api(`/api/agent/state?after=${A.after}&limit=${AG_PAGE}${fresh ? "&fresh=1" : ""}`);
+    let s = await api(`/api/agent/state?after=${A.after}&limit=${AG_FIRST}${fresh ? "&fresh=1" : ""}`);
     // 다른 대화로 바뀌었으면(이 창, 다른 창, 휴대폰 어디서든) 처음부터 다시 그립니다.
     if (s.conv?.id && A.conv !== s.conv.id) {
       const first = A.conv === null;
@@ -513,7 +494,7 @@ async function agentPoll(fresh = false) {
         A.items.clear();
         A.curText = null;
         $("#ag-log").replaceChildren();
-        s = await api(`/api/agent/state?after=0&limit=${AG_PAGE}`);
+        s = await api(`/api/agent/state?after=0&limit=${AG_FIRST}`);
       }
       if (!$("#ag-list").hidden) agentList();
     }

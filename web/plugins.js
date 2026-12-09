@@ -270,50 +270,6 @@ async function openPlugins(startTab = null) {
   timer = setInterval(() => load(false), 3000);
 }
 
-// 안내서(마크다운)를 화면 요소로 그립니다. 제목, 문단, 목록, 인용, 코드 블록, 표, `코드`, **굵게**, [링크](주소)만 다룹니다.
-function mdRender(text) {
-  const root = h("div", { class: "md" });
-  const inline = (s) => {
-    const out = [];
-    const re = /`([^`]+)`|\*\*([^*]+)\*\*|\[([^\]]+)\]\([^)]+\)/g;
-    let last = 0;
-    for (const m of s.matchAll(re)) {
-      if (m.index > last) out.push(s.slice(last, m.index));
-      out.push(m[1] != null ? h("code", {}, m[1]) : m[2] != null ? h("b", {}, ...inline(m[2])) : m[3]);
-      last = m.index + m[0].length;
-    }
-    if (last < s.length) out.push(s.slice(last));
-    return out;
-  };
-  const lines = text.split(/\r?\n/);
-  for (let i = 0; i < lines.length; i++) {
-    const l = lines[i];
-    if (!l.trim()) continue;
-    if (l.startsWith("```")) {
-      const buf = [];
-      while (++i < lines.length && !lines[i].startsWith("```")) buf.push(lines[i]);
-      root.append(h("pre", {}, buf.join("\n")));
-    } else if (/^#{1,4} /.test(l)) {
-      const n = l.match(/^#+/)[0].length;
-      root.append(h(`h${Math.min(n + 2, 6)}`, {}, ...inline(l.replace(/^#+ /, ""))));
-    } else if (l.startsWith("|")) {
-      const rows = [];
-      for (; i < lines.length && lines[i].startsWith("|"); i++) if (!/^\|[\s:-]+\|/.test(lines[i]) || /[^\s|:-]/.test(lines[i])) rows.push(lines[i]);
-      i--;
-      const cells = (r) => r.replace(/^\||\|$/g, "").split("|").map((c) => c.trim());
-      root.append(h("table", {}, rows.map((r, k) => h("tr", {}, cells(r).map((c) => h(k ? "td" : "th", {}, ...inline(c)))))));
-    } else if (/^(\d+\.|-) /.test(l)) {
-      const ordered = /^\d+\./.test(l);
-      const list = h(ordered ? "ol" : "ul", {});
-      for (; i < lines.length && /^(\d+\.|-) /.test(lines[i]); i++) list.append(h("li", {}, ...inline(lines[i].replace(/^(\d+\.|-) /, ""))));
-      i--;
-      root.append(list);
-    } else if (l.startsWith(">")) root.append(h("blockquote", {}, ...inline(l.replace(/^>\s?/, ""))));
-    else root.append(h("p", {}, ...inline(l)));
-  }
-  return root;
-}
-
 // ---------- AI용 안내서 (다른 프로그램을 MakerHub 플러그인으로 바꾸기) ----------
 async function loadAgentGuide() {
   return (await api("/api/plugins/agent-guide")).text;
@@ -334,7 +290,7 @@ async function agentGuideDialog(say) {
     return say?.(e.message, true);
   }
   const dlg = h("dialog", { class: "dlg guide-dlg" });
-  const view = h("div", { class: "guide-view" }, mdRender(text));
+  const view = h("div", { class: "guide-view" }, h("div", { class: "md" }, mdNodes(text)));
   const raw = h("textarea", { class: "guide-raw", readonly: true, spellcheck: "false" });
   raw.value = text;
   raw.hidden = true;

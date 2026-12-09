@@ -258,7 +258,7 @@ function renderAgent() {
   const photo = h("button", { title: "사진 붙이기", onclick: () => picker.click() }, "📎");
   const newBtn = h("button", {}, "새 대화");
   // 실행 방식 (PC와 같은 네 단계, 이 프로젝트만)
-  const modeSel = h("select", { class: "ag-mode", title: "실행 방식" }, RUN_MODES.map(([id, name]) => h("option", { value: id }, name)));
+  const modeSel = h("select", { class: "ag-mode", title: "실행 방식" }, RUN_MODES.map(([id, name]) => h("option", { value: id }, `${MODE_DOT[id]} ${name}`)));
   modeSel.onchange = async () => {
     const mode = modeSel.value;
     const [, name, help] = RUN_MODES.find(([id]) => id === mode);
@@ -339,7 +339,7 @@ ${help}`)) {
   const queueBox = h("div", { class: "ag-queue", hidden: true });
   clearInterval(agentEls?.tick);
   agentEls = { modeSel, mode: null, sel, model, convSel, conv: null, log, box, send, cur: null, items: new Map(), running: false, drawRefs, working, queueBox, steps: null, turnStart: null, lastStep: "" };
-  put(main, h("div", { class: "ag" }, h("div", { class: "ag-top" }, convSel, newBtn), h("div", { class: "ag-top" }, sel, model), log, working, queueBox, refsRow, chips, h("div", { class: "ag-compose" }, photo, folderBtn, picker, box, send), h("div", { class: "ag-mode-row" }, "실행 방식", modeSel)));
+  put(main, h("div", { class: "ag" }, h("div", { class: "ag-top" }, convSel, h("button", { "aria-label": "대화 목록", onclick: renderConvs }, "☰"), newBtn), h("div", { class: "ag-top" }, sel, model), log, working, queueBox, refsRow, chips, h("div", { class: "ag-compose" }, photo, folderBtn, picker, box, send), h("div", { class: "ag-mode-row" }, "실행 방식", modeSel)));
   drawRefs();
   log.addEventListener("scroll", () => log.scrollTop < 80 && loadOlderPhone());
   loadPhoneConvs(convSel);
@@ -352,7 +352,8 @@ function phoneTermButton(tab) {
 }
 
 // 위로 올리면 더 오래된 대화를 불러옵니다 (처음에는 최근 것만).
-const M_PAGE = 120;
+const M_FIRST = 20; // 처음에 보여 줄 대화 사건 수 (빨리 켜지게 조금만)
+const M_PAGE = 100;
 async function loadOlderPhone() {
   const A = agentEls;
   if (!A || A.loadingOlder || !A.hasMore || !A.firstSeq) return;
@@ -467,23 +468,7 @@ async function copyText(text) {
 }
 
 function rich(el, text) {
-  // [글, 언어, 코드, (닫는 ```), 글, …] 로 나눕니다 (4개씩 되풀이). 답이 오는 중이라 닫히지 않은 블록도 끝까지 코드로 봅니다.
-  const parts = text.replace(/^\s+/, "").split(/```([^\n`]*)\n?/);
-  put(
-    el,
-    parts.map((part, i) => {
-      if (i % 4 === 1 || i % 4 === 3) return null;
-      if (i % 4 === 2) return phoneCodeBlock(parts[i - 1] ?? "", part.replace(/\n$/, ""));
-      const span = h("span", {});
-      for (const seg of part.split(/(`[^`\n]+`|\*\*[^*\n]+\*\*)/)) {
-        if (!seg) continue;
-        if (seg.startsWith("`") && seg.endsWith("`")) span.append(mCodeNode(seg.slice(1, -1)));
-        else if (seg.startsWith("**") && seg.endsWith("**")) span.append(h("b", {}, ...mLocalLinks(seg.slice(2, -2))));
-        else span.append(...mLocalLinks(seg));
-      }
-      return span;
-    }),
-  );
+  put(el, mdNodes(text, { code: mCodeNode, block: phoneCodeBlock, local: mLocalLinks }));
 }
 
 function relPath(p) {
@@ -618,7 +603,7 @@ function addEvent(ev) {
     closeSteps();
     A.lastStep = "답을 쓰는 중";
     if (!A.cur) {
-      A.cur = { el: h("div", { class: "ag-ai" }), text: "" };
+      A.cur = { el: h("div", { class: "ag-ai md" }), text: "" };
       A.log.append(A.cur.el);
     }
     A.cur.text += ev.text;
@@ -752,14 +737,17 @@ async function pollAgent(fresh = false) {
   if (M.view !== "project" || M.tab !== "agent" || !agentEls) return;
   const from = agentEls;
   try {
-    const s = await api(`/api/agent/state?after=${M.after}&limit=${M_PAGE}${fresh ? "&fresh=1" : ""}`);
+    const s = await api(`/api/agent/state?after=${M.after}&limit=${M_FIRST}${fresh ? "&fresh=1" : ""}`);
     if (from !== agentEls) return; // 그사이 다른 프로젝트로 바꿨으면 앞 프로젝트의 답은 버립니다
     setNet(true);
     const A = agentEls;
     // PC나 다른 곳에서 대화를 바꿨으면 다시 그립니다.
     if (s.conv?.id && A.conv && A.conv !== s.conv.id) return renderAgent();
     if (s.conv?.id && !A.conv) A.conv = s.conv.id;
-    if (!A.sel.options.length) {
+    // 로그인 상태는 조금 늦게 새로 올 수 있어, 바뀌면 목록을 다시 채웁니다.
+    const engKey = JSON.stringify(s.engines);
+    if (A.engKey !== engKey) {
+      A.engKey = engKey;
       put(A.sel, Object.entries(s.engines).map(([id, x]) => h("option", { value: id, disabled: !x.available }, `${x.name}${!x.loggedIn ? " (로그인 필요)" : ""}${x.canWrite ? "" : " · 읽기 전용"}`)));
       if (!s.engines[M.engine]?.available) M.engine = Object.keys(s.engines).find((k) => s.engines[k].available) ?? "claude";
       A.sel.value = M.engine;
@@ -896,6 +884,7 @@ async function pickPcFolder(p) {
 }
 
 // 실행 방식: Cursor의 Run Mode처럼 네 단계
+const MODE_DOT = { ask: "⚪", safe: "🟢", skip: "🟡", all: "🔴" }; // 아이폰 메뉴는 글자 색을 바꿀 수 없어서 점으로
 const RUN_MODES = [
   ["ask", "매번 묻기", "파일을 바꾸거나 명령을 실행할 때마다 묻습니다."],
   ["safe", "안전한 것만 자동", "파일 고치기, 보통 명령, 무료 플러그인은 바로 합니다. 프로젝트 밖 파일, git push·reset, 배포, 유료 도구처럼 위험한 일만 묻습니다."],
@@ -1003,6 +992,42 @@ async function loadPhoneConvs(sel) {
     put(sel, sessions.map((c) => h("option", { value: c.id }, `${c.current ? "● " : ""}${c.title}${c.messages ? ` (${c.messages})` : ""}`)));
     sel.value = sessions.find((c) => c.current)?.id ?? "";
   } catch {}
+}
+
+// 대화 목록: 눌러서 열고, 이름을 바꾸거나 지웁니다.
+async function renderConvs() {
+  clearTimeout(M.timer);
+  const act = async (path, body) => {
+    try {
+      await post(`/api/agent/${path}`, body);
+      path === "switch" ? renderAgent() : renderConvs();
+    } catch (e) {
+      handleErr(e);
+    }
+  };
+  try {
+    const { sessions } = await api("/api/agent/sessions");
+    put(
+      main,
+      h("div", { class: "m-head" }, "대화 목록"),
+      h(
+        "div",
+        { class: "m-list" },
+        sessions.map((c) =>
+          h(
+            "div",
+            { class: "m-conv" },
+            h("button", { class: "m-item", onclick: () => (c.current ? renderAgent() : act("switch", { id: c.id })) }, h("span", { class: "t" }, h("b", {}, `${c.current ? "● " : ""}${c.title}`), h("small", {}, c.messages ? `메시지 ${c.messages}개` : "비어 있음"))),
+            c.empty ? null : h("button", { "aria-label": "이름 바꾸기", onclick: () => ((t) => t != null && act("rename", { id: c.id, title: t }))(prompt("대화 이름", c.title)) }, "✎"),
+            c.empty ? null : h("button", { "aria-label": "지우기", onclick: () => confirm(`"${c.title}" 대화를 지울까요? 되돌릴 수 없습니다.`) && act("delete", { id: c.id }) }, "🗑"),
+          ),
+        ),
+      ),
+      h("div", { class: "row" }, h("button", { class: "primary", onclick: () => renderAgent() }, "돌아가기")),
+    );
+  } catch (e) {
+    handleErr(e);
+  }
 }
 
 // 모델 목록 (PC와 같은 설정을 씁니다)

@@ -13,7 +13,7 @@ import os from "node:os";
 import { newSecret } from "./approval.mjs";
 import { JobRunner } from "./jobs.mjs";
 import { pickFolder } from "./pickfolder.mjs";
-import { AgentSession, engineStatus, openLoginWindow, logoutEngine, CLAUDE_MODELS, cursorModels, validModel, setCursorKeySource, resetEngineCache } from "./agent.mjs";
+import { AgentSession, engineStatus, engineStatusNow, openLoginWindow, logoutEngine, CLAUDE_MODELS, cursorModels, validModel, setCursorKeySource, resetEngineCache } from "./agent.mjs";
 import { TerminalSession } from "./terminal.mjs";
 import { PtySession, ptyAvailable, ptyLoadError } from "./pty.mjs";
 import { tailscaleStatus, tailscaleLogin, openPage, loadCatalog } from "./setup.mjs";
@@ -1209,8 +1209,10 @@ async function handler(req, res, remote = null) {
       if (!cur) return send(res, 400, { error: "먼저 프로젝트를 열어 주세요." });
       const s = agentSession(cur);
       if (req.method === "GET" && url.pathname === "/api/agent/state") {
-        const engines = await engineStatus(url.searchParams.get("fresh") === "1");
-        return send(res, 200, { engines, ...s.view(Number(url.searchParams.get("after") ?? 0), Number(url.searchParams.get("limit") ?? 0)) });
+        const after = Number(url.searchParams.get("after") ?? 0);
+        const fresh = url.searchParams.get("fresh") === "1";
+        const engines = await (fresh && after ? engineStatus(true) : engineStatusNow(fresh)); // 처음 열 때는 기다리지 않음
+        return send(res, 200, { engines, ...s.view(after, Number(url.searchParams.get("limit") ?? 0)) });
       }
       // 위로 올렸을 때 더 오래된 대화
       if (req.method === "GET" && url.pathname === "/api/agent/older") return send(res, 200, s.older(url.searchParams.get("before"), url.searchParams.get("limit")));
@@ -1486,6 +1488,7 @@ function shutdown() {
   if (shuttingDown) return;
   shuttingDown = true;
   console.log("허브를 끕니다. 허브가 켠 도구도 같이 끕니다.");
+  for (const s of agentSessions.values()) s.save();
   for (const { m, p } of tools.values()) {
     p.stopSync();
     delete pids[m.id];
@@ -1556,6 +1559,7 @@ export const ready = new Promise((resolve, reject) => {
     if (PARENT_PIPE) console.log(`MAKERHUB_READY http://${HOST}:${PORT}/`); // 앱이 이 줄을 기다립니다
     resolve({ port: PORT, url: `http://${HOST}:${PORT}/` });
     Promise.allSettled(adopting).then(() => !shuttingDown && startRemembered());
+    Promise.resolve(engineStatusNow()).catch(() => {}); // 첫 화면이 기다리지 않게 로그인 상태를 미리 확인
     // 휴대폰 연결을 켜 둔 채 껐다면 다시 엽니다 (Tailscale이 꺼져 있으면 이유만 남김).
     if (remoteAccess.conf.enabled)
       remoteAccess
