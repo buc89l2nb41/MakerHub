@@ -568,3 +568,15 @@ a.file-link { color: var(--accent, #4a8cff); text-decoration: underline dotted; 
 .ag-mode.safe, .ag-mode option[value="safe"] { color: var(--ok); }
 .ag-mode.skip, .ag-mode option[value="skip"] { color: var(--warn); }
 .ag-mode.all, .ag-mode option[value="all"] { color: var(--bad); }
+
+/* 여러 대화: 다른 대화 상태, 다른 대화에서 온 메시지 */
+.ag-others { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 4px 8px; font-size: 12px; }
+.ag-others[hidden] { display: none; }
+.ag-others-label { color: var(--muted); margin-right: 2px; }
+.ag-other { display: inline-flex; align-items: center; gap: 5px; max-width: 220px; padding: 2px 8px; border-radius: 10px; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ag-other .dot, .ag-conv-dot { display: inline-block; flex: none; width: 7px; height: 7px; border-radius: 50%; background: transparent; }
+.ag-other.running .dot, .ag-conv-dot.running { background: var(--accent); }
+.ag-other.pending .dot, .ag-conv-dot.pending { background: var(--warn); }
+.ag-other.queued .dot, .ag-conv-dot.queued { background: var(--muted); }
+.ag-msg.user.from-chat, .ag-user.from-chat { border-style: dashed; }
+.ag-from { color: var(--muted); font-size: 12px; margin-bottom: 4px; }

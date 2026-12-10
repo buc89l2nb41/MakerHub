@@ -3,6 +3,7 @@
 //   명령 실행과 인터넷 접근은 막습니다.
 // - Cursor Agent: 승인 훅이 없어서 프로젝트 복사본(server/shadow.mjs)에서 일하게 하고, 끝난 뒤 바뀐 파일을 하나씩 승인받아 승인한 것만 프로젝트에 옮깁니다.
 // 대화마다 세션 ID와 최근 사건을 프로젝트의 .makerhub/agent/<대화 번호>.json에 남겨 이어서 대화합니다.
+// 대화마다 에이전트가 따로 돌고(ProjectAgent가 묶음), 대화끼리 chat_send로 메시지를 주고받습니다.
 import { spawn, execFile } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, writeFileSync, mkdirSync, statSync, renameSync, rmSync, copyFileSync } from "node:fs";
 import path from "node:path";
@@ -129,10 +130,11 @@ const SYSTEM_PROMPT = [
   "명령은 mcp__makerhub__terminal_run으로 실행합니다(이 PC는 Windows PowerShell, 프로젝트 폴더에서 시작). 부를 때마다 사용자가 승인 카드로 허락하고, 실행은 MakerHub의 에이전트 터미널 탭에서 사용자 화면에 보입니다. 결과(출력, 성공/실패)를 보고 이어서 일합니다. 사용자가 아직 승인하지 않았으면 '기다리는 중 (작업 번호)'가 돌아오니, 그때는 답을 끝내지 말고 mcp__makerhub__terminal_wait에 그 번호를 넣어 결과가 나올 때까지 되풀이해 부릅니다. 서버를 켜는 명령은 wait를 10~20초로 짧게 주고, 계속 도는 서버의 출력은 mcp__makerhub__terminal_read로 봅니다. 이 PC는 PowerShell 스크립트 실행이 막혀 있을 수 있으니 npm·npx·yarn은 npm.cmd·npx.cmd·yarn.cmd로 부릅니다. 사용자가 직접 쳐야 하는 명령(로그인 등)은 ```powershell 코드 블록으로 제안합니다. Bash 도구와 인터넷 접근은 쓸 수 없습니다.",
   "제작 도구(플러그인)는 mcp__makerhub__plugin_list로 보고 mcp__makerhub__plugin_call로 씁니다. 부를 때마다 사람이 승인 카드로 허락합니다. 유료 도구는 부르기 전에 예상 비용과 입력을 말로 먼저 알리고, 승인한 입력 그대로만 실행됩니다. 결과 파일 경로는 Read로 열 수 있고, 작은 그림은 결과에 같이 옵니다. 실행이 길면 '기다리는 중 (작업 번호)'가 돌아오니, 답을 끝내지 말고 mcp__makerhub__plugin_wait에 그 번호를 넣어 결과가 나올 때까지 되풀이해 부릅니다.",
   "웹 화면(개발 서버)을 켜거나 찾으면 답에 http://localhost:포트 주소를 적습니다. 사용자는 PC에서도 휴대폰에서도 그 주소를 눌러 MakerHub 안에서 바로 봅니다. 휴대폰에서 보게 하려고 서버를 끄고 다시 켜거나 --host로 열지 않습니다.",
+  "MakerHub에는 대화가 여러 개 있고 동시에 일할 수 있습니다. 다른 대화(같은 프로젝트나 MakerHub에 열려 있는 다른 프로젝트)와 일을 나누거나 물어볼 때는 mcp__makerhub__chat_list로 대화 목록을 보고, mcp__makerhub__chat_read로 그 대화의 최근 내용을 읽고, mcp__makerhub__chat_send로 메시지를 보냅니다. 보낸 메시지는 그 대화의 에이전트가 받아 일하고, 답은 나중에 이 대화로 메시지가 되어 옵니다(기다리지 않고 답을 끝내도 됩니다). 사용자가 시키거나 꼭 필요할 때만 보냅니다.",
   "숫자는 파일에서 실제로 확인한 것만 말하고, 모르면 모른다고 합니다. 과장하지 않습니다.",
 ].join("\n");
 
-// ---------- 대화 하나 (프로젝트 하나) ----------
+// ---------- 대화 기록 ----------
 // 답은 몇 글자씩 조각으로 들어옵니다. 저장하거나 처음 보여 줄 때는 이어진 조각을 하나로 합칩니다.
 // (조각째 세면 답 몇 번 만에 저장 한도가 차서 앞 대화가 사라집니다)
 const MAX_EVENTS = 5000;
@@ -191,46 +193,121 @@ const CURSOR_RULES = {
     "제작 도구(플러그인)는 MCP 서버 makerhub의 plugin_list로 보고 plugin_call로 씁니다. plugin_call은 부를 때마다 사용자가 화면의 승인 카드로 허락해야 실행되고, 거절되면 실패로 돌아옵니다. 유료 도구는 부르기 전에 예상 비용과 입력을 말로 먼저 알리고, 승인한 입력 그대로만 실행됩니다. 승인이나 실행이 길면 '기다리는 중 (작업 번호)'가 돌아오니, 답을 끝내지 말고 plugin_wait에 그 번호를 넣어 결과가 나올 때까지 되풀이해 부릅니다.",
     "plugin_call 결과에는 상태, 메시지, 결과 파일의 전체 경로, 작은 그림이 옵니다. 결과 파일 경로를 답에 적어 사용자가 알 수 있게 합니다. 결과 파일은 플러그인 결과 폴더에 있고 읽을 수 있습니다.",
     "웹 화면(개발 서버)을 켜거나 찾으면 답에 http://localhost:포트 주소를 적습니다. 사용자는 PC에서도 휴대폰에서도 그 주소를 눌러 MakerHub 안에서 바로 봅니다. 휴대폰에서 보게 하려고 서버를 끄고 다시 켜거나 --host로 열지 않습니다.",
+    "MakerHub에는 대화가 여러 개 있고 동시에 일할 수 있습니다. 다른 대화(같은 프로젝트나 MakerHub에 열려 있는 다른 프로젝트)와 일을 나누거나 물어볼 때는 MCP 서버 makerhub의 chat_list로 대화 목록을 보고, chat_read로 그 대화의 최근 내용을 읽고, chat_send로 메시지를 보냅니다. 보낸 메시지는 그 대화의 에이전트가 받아 일하고, 답은 나중에 이 대화로 메시지가 되어 옵니다(기다리지 않고 답을 끝내도 됩니다). 사용자가 시키거나 꼭 필요할 때만 보냅니다.",
     "숫자는 파일에서 실제로 확인한 것만 말합니다.",
     "",
   ].join("\n"),
-  ".cursor/cli.json": JSON.stringify({ permissions: { allow: ["Mcp(makerhub:plugin_list)", "Mcp(makerhub:plugin_call)", "Mcp(makerhub:plugin_wait)", "Mcp(makerhub:terminal_run)", "Mcp(makerhub:terminal_wait)", "Mcp(makerhub:terminal_read)"], deny: ["Shell(*)"] } }, null, 2) + "\n",
+  ".cursor/cli.json": JSON.stringify({ permissions: { allow: ["Mcp(makerhub:plugin_list)", "Mcp(makerhub:plugin_call)", "Mcp(makerhub:plugin_wait)", "Mcp(makerhub:terminal_run)", "Mcp(makerhub:terminal_wait)", "Mcp(makerhub:terminal_read)", "Mcp(makerhub:chat_list)", "Mcp(makerhub:chat_read)", "Mcp(makerhub:chat_send)"], deny: ["Shell(*)"] } }, null, 2) + "\n",
 };
 
 const ATTACH_MAX = 20 * 1024 * 1024;
 const IMAGE_EXT = new Set([".png", ".jpg", ".jpeg", ".webp", ".gif"]);
 const SEEN_IMAGE_MAX = 10 * 1024 * 1024;
 
-export class AgentSession {
-  constructor(projectDir, hub) {
+// ---------- 프로젝트 하나: 대화 여러 개 ----------
+// 대화마다 에이전트가 따로 돕니다(AgentSession). 실행 방식과 "지금 보는 대화"는 프로젝트에 하나입니다.
+// 한 프로젝트에서 동시에 일하는 대화는 MAX_RUNNING개까지이고, Cursor Agent는 복사본이 하나라 한 대화만 돕니다.
+export const MAX_RUNNING = 3;
+// 사람이 말하지 않는 사이에 다른 대화(에이전트)에게서 받을 수 있는 메시지 수 (서로 끝없이 주고받지 않게)
+const MAX_AGENT_MESSAGES = 10;
+const CONV_RE = /^[0-9a-z-]{6,40}$/;
+
+export class ProjectAgent {
+  constructor(projectDir, makeHub, name = () => path.basename(projectDir)) {
     this.dir = projectDir;
-    this.hub = hub; // { url(), token, mcpScript, dataDir }
-    // 대화는 프로젝트의 .makerhub/agent/<대화 번호>.json에 하나씩 둡니다. 지금 대화는 state.json에 적습니다.
+    this.makeHub = makeHub; // 대화마다 새 표(token)를 가진 hub 객체
+    this.name = name;
     this.convDir = path.join(projectDir, ".makerhub", "agent");
     this.stateFile = path.join(this.convDir, "state.json");
     this.legacyFile = path.join(projectDir, ".makerhub", "agent.json");
-    this.conv = null; // { id, title, created }
-    this.events = [];
-    this.seq = 0;
-    this.ids = { claude: null, cursor: null };
-    this.engine = "claude";
     this.mode = "ask";
-    this.child = null;
-    this.approvals = new Map(); // id → { resolve, tool, input }
+    this.chats = new Map(); // 대화 번호 → AgentSession (연 것만)
+    this.current = null;
     this.load();
   }
 
-  // 프로젝트마다: 지금 대화 번호와 실행 방식
-  writeState(current) {
-    const text = JSON.stringify({ current, mode: this.mode });
-    writeFileSync(this.stateFile, text);
-    this.stateText = text;
+  convFile(id) {
+    if (!CONV_RE.test(String(id))) throw new Error("대화 번호가 이상합니다.");
+    return path.join(this.convDir, `${id}.json`);
+  }
+
+  load() {
+    mkdirSync(this.convDir, { recursive: true });
+    // 예전 형식(.makerhub/agent.json 하나)을 첫 대화로 옮깁니다.
+    if (existsSync(this.legacyFile)) {
+      try {
+        const v = JSON.parse(readFileSync(this.legacyFile, "utf8"));
+        const id = AgentSession.newId();
+        const created = v.events?.[0]?.t ?? Date.now();
+        writeFileSync(this.convFile(id), JSON.stringify({ id, title: null, created, engine: v.engine ?? "claude", ids: v.ids ?? {}, events: v.events ?? [] }, null, 1));
+        this.current = id;
+        this.writeState();
+        renameSync(this.legacyFile, this.legacyFile + ".bak");
+      } catch {}
+    }
+    let current = null;
+    try {
+      const st = JSON.parse(readFileSync(this.stateFile, "utf8"));
+      current = st.current;
+      // 예전에는 파일·명령·플러그인 셋으로 나뉘어 있었습니다. 셋 다 켜 두었던 프로젝트만 켜진 것으로 봅니다.
+      const on = st.auto ?? (st.autoWrite === true && st.autoRun === true && st.autoPlugin === true);
+      this.mode = MODES.includes(st.mode) ? st.mode : on ? "skip" : "ask";
+    } catch {}
+    if (!current || !CONV_RE.test(current) || !existsSync(path.join(this.convDir, `${current}.json`))) current = this.list()[0]?.id ?? null;
+    if (current) this.setCurrent(current);
+    else this.newChat();
+  }
+
+  // 프로젝트마다: 지금 보는 대화 번호와 실행 방식
+  writeState() {
+    const text = JSON.stringify({ current: this.current, mode: this.mode });
+    try {
+      writeFileSync(this.stateFile, text);
+      this.stateText = text;
+    } catch {}
+  }
+
+  // 대화 하나 (비우면 지금 보는 대화). 아직 안 연 대화는 파일에서 읽어 옵니다.
+  chat(id) {
+    id = String(id || this.current || "");
+    let s = this.chats.get(id);
+    if (s) return s;
+    if (!CONV_RE.test(id) || !existsSync(this.convFile(id))) throw Object.assign(new Error("그 대화를 찾지 못했습니다. 지워졌을 수 있습니다."), { status: 404 });
+    s = new AgentSession(this, this.makeHub(), id);
+    this.chats.set(id, s);
+    return s;
+  }
+
+  setCurrent(id) {
+    const s = this.chat(id);
+    this.current = s.conv.id;
+    this.writeState();
+    return s;
+  }
+
+  // 새 대화. 지금 보는 대화가 아직 빈 대화면 그대로 씁니다. 다른 대화가 일하는 중이어도 됩니다.
+  newChat() {
+    const cur = this.current && this.chats.get(this.current);
+    if (cur && !cur.events.some((e) => e.kind === "user") && !cur.busy()) return cur;
+    const s = new AgentSession(this, this.makeHub(), null);
+    this.chats.set(s.conv.id, s);
+    this.current = s.conv.id;
+    this.writeState();
+    return s;
+  }
+
+  all() {
+    return [...this.chats.values()];
+  }
+
+  busy() {
+    return this.all().some((s) => s.busy());
   }
 
   // 폴더가 지워졌다가 다른 내용으로 채워졌는지: 마지막에 적은 state.json이 없거나 다르면 예전 폴더의 대화·자동 승인입니다.
   // 일하는 중이면 끊지 않습니다.
   replaced() {
-    if (!this.stateText || this.child || this.starting || this.approvals.size || this.queue?.length) return false;
+    if (!this.stateText || this.busy()) return false;
     try {
       return readFileSync(this.stateFile, "utf8") !== this.stateText;
     } catch (e) {
@@ -240,13 +317,140 @@ export class AgentSession {
 
   // 실행 방식 (Cursor의 Run Mode처럼 4단계, 프로젝트마다)
   //   ask: 매번 묻기 / safe: 안전한 일은 바로, 위험한 일만 묻기 / skip: 묻지 않고 위험한 일은 건너뛰기 / all: 전부 실행
-  // 바꿀 때 이미 떠 있던 승인 창도 새 방식으로 정리합니다.
+  // 바꿀 때 모든 대화에 이미 떠 있던 승인 창도 새 방식으로 정리합니다.
   async setMode(mode) {
     if (!MODES.includes(mode)) throw new Error("없는 실행 방식입니다.");
     this.mode = mode;
+    this.writeState();
+    for (const s of this.all()) await s.recheckApprovals();
+    return { mode: this.mode };
+  }
+
+  // 이 대화가 지금 일을 시작해도 되는지 (동시에 일하는 대화 수, Cursor는 한 대화만)
+  canStart(s, engine) {
+    const others = this.all().filter((c) => c !== s && (c.child || c.starting));
+    if (others.length >= MAX_RUNNING) return false;
+    if (engine === "cursor" && others.some((c) => c.runEngine === "cursor")) return false;
+    return true;
+  }
+
+  // 한 대화가 끝나면 자리를 기다리던 다른 대화의 대기열을 이어서 보냅니다.
+  drainAll() {
+    for (const s of this.all()) if (s.queue?.length && !s.child) s.drainSoon();
+  }
+
+  // 대화 목록 (최근 것부터)
+  list() {
+    const out = [];
+    let names = [];
     try {
-      this.writeState(this.conv?.id ?? null);
+      names = readdirSync(this.convDir).filter((n) => /^[0-9a-z-]{6,40}\.json$/.test(n) && n !== "state.json");
     } catch {}
+    for (const n of names) {
+      try {
+        const f = path.join(this.convDir, n);
+        const v = JSON.parse(readFileSync(f, "utf8"));
+        const ev = v.events ?? [];
+        out.push({
+          id: n.replace(/\.json$/, ""),
+          title: v.title || AgentSession.autoTitle(ev),
+          created: v.created ?? null,
+          updated: v.updated ?? statSync(f).mtimeMs,
+          engine: v.engine ?? null,
+          messages: ev.filter((e) => e.kind === "user").length,
+        });
+      } catch {}
+    }
+    return out.sort((x, y) => y.updated - x.updated);
+  }
+
+  listView() {
+    const list = this.list();
+    // 아직 저장 안 된 빈 새 대화도 맨 위에 보여 줍니다.
+    for (const s of this.all())
+      if (!list.some((c) => c.id === s.conv.id)) list.unshift({ id: s.conv.id, title: "새 대화", created: s.conv.created, updated: s.conv.created, engine: s.engine, messages: 0, empty: true });
+    return list.map((c) => {
+      const s = this.chats.get(c.id);
+      return { ...c, current: c.id === this.current, running: Boolean(s?.child || s?.starting), pending: s?.approvals.size ?? 0, queue: s?.queue?.length ?? 0 };
+    });
+  }
+
+  rename(id, title) {
+    title = String(title ?? "").trim().slice(0, 60);
+    const s = this.chats.get(String(id));
+    if (s) {
+      s.conv.title = title || null;
+      s.save();
+      return;
+    }
+    const f = this.convFile(id);
+    const v = JSON.parse(readFileSync(f, "utf8"));
+    v.title = title || null;
+    writeFileSync(f, JSON.stringify(v, null, 1));
+  }
+
+  remove(id) {
+    id = String(id);
+    const s = this.chats.get(id);
+    if (s) {
+      s.ensureIdle();
+      s.queue = [];
+      clearTimeout(s.saveTimer);
+      this.chats.delete(id);
+    }
+    try {
+      rmSync(this.convFile(id), { force: true });
+    } catch {}
+    if (id === this.current) {
+      const next = this.list()[0];
+      this.current = null;
+      if (next) this.setCurrent(next.id);
+      else this.newChat();
+    }
+  }
+
+  save() {
+    for (const s of this.all()) s.save();
+  }
+
+  async stop() {
+    await Promise.all(this.all().map((s) => s.stop()));
+  }
+}
+
+export class AgentSession {
+  constructor(project, hub, convId = null) {
+    this.project = project;
+    this.dir = project.dir;
+    this.hub = hub; // { url(), token, mcpScript, dataDir }
+    // 대화는 프로젝트의 .makerhub/agent/<대화 번호>.json에 하나씩 둡니다.
+    this.convDir = project.convDir;
+    this.conv = null; // { id, title, created }
+    this.events = [];
+    this.seq = 0;
+    this.ids = { claude: null, cursor: null };
+    this.engine = "claude";
+    this.child = null;
+    this.approvals = new Map(); // id → { resolve, tool, input }
+    this.queue = [];
+    if (convId) this.open(convId);
+    else this.start();
+  }
+
+  // 실행 방식은 프로젝트에 하나입니다.
+  get mode() {
+    return this.project.mode;
+  }
+
+  title() {
+    return this.conv?.title || (this.events.length ? AgentSession.autoTitle(this.events) : "새 대화");
+  }
+
+  busy() {
+    return Boolean(this.child || this.starting || this.approvals.size || this.queue?.length);
+  }
+
+  async recheckApprovals() {
     for (const [id, a] of [...this.approvals]) {
       const v = await this.autoVerdict(a.tool, a.input, a.plugin);
       if (!v || !this.approvals.delete(id)) continue;
@@ -254,7 +458,6 @@ export class AgentSession {
       a.resolve(v.allow);
     }
     if (!this.child) this.drainSoon();
-    return { mode: this.mode };
   }
 
   // null이면 사람에게 물음. 아니면 { allow, reason }
@@ -342,33 +545,7 @@ export class AgentSession {
     return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}-${randomBytes(2).toString("hex")}`;
   }
 
-  load() {
-    mkdirSync(this.convDir, { recursive: true });
-    // 예전 형식(.makerhub/agent.json 하나)을 첫 대화로 옮깁니다.
-    if (existsSync(this.legacyFile)) {
-      try {
-        const v = JSON.parse(readFileSync(this.legacyFile, "utf8"));
-        const id = AgentSession.newId();
-        const created = v.events?.[0]?.t ?? Date.now();
-        writeFileSync(this.convFile(id), JSON.stringify({ id, title: null, created, engine: v.engine ?? "claude", ids: v.ids ?? {}, events: v.events ?? [] }, null, 1));
-        this.writeState(id);
-        renameSync(this.legacyFile, this.legacyFile + ".bak");
-      } catch {}
-    }
-    let current = null;
-    try {
-      const st = JSON.parse(readFileSync(this.stateFile, "utf8"));
-      current = st.current;
-      // 예전에는 파일·명령·플러그인 셋으로 나뉘어 있었습니다. 셋 다 켜 두었던 프로젝트만 켜진 것으로 봅니다.
-      const on = st.auto ?? (st.autoWrite === true && st.autoRun === true && st.autoPlugin === true);
-      this.mode = MODES.includes(st.mode) ? st.mode : on ? "skip" : "ask";
-    } catch {}
-    if (!current || !existsSync(path.join(this.convDir, `${current}.json`))) current = this.list()[0]?.id ?? null;
-    if (current) this.open(current);
-    else this.start();
-  }
-
-  // 대화 하나를 읽어 지금 대화로 둡니다.
+  // 대화 하나를 파일에서 읽습니다.
   open(id) {
     this.allowedPluginTools = new Set();
     this.queue = [];
@@ -386,9 +563,6 @@ export class AgentSession {
       this.events.push({ seq: ++this.seq, t, kind: "error", text: "MakerHub가 꺼져서 이 작업이 중간에 멈췄습니다. 이어서 하려면 다시 말해 주세요." });
       this.events.push({ seq: ++this.seq, t, kind: "done", result: "stopped" });
     }
-    try {
-      this.writeState(id);
-    } catch {}
   }
 
   // 빈 새 대화 (메시지를 보내야 파일이 생깁니다)
@@ -399,9 +573,6 @@ export class AgentSession {
     this.refs = [];
     this.events = [];
     this.seq = 0;
-    try {
-      this.writeState(this.conv.id);
-    } catch {}
   }
 
   save() {
@@ -426,48 +597,15 @@ export class AgentSession {
     return line.trim().slice(0, 40) || "새 대화";
   }
 
-  // 대화 목록 (최근 것부터)
-  list() {
-    const out = [];
-    let names = [];
-    try {
-      names = readdirSync(this.convDir).filter((n) => /^[0-9a-z-]{6,40}\.json$/.test(n) && n !== "state.json");
-    } catch {}
-    for (const n of names) {
-      try {
-        const f = path.join(this.convDir, n);
-        const v = JSON.parse(readFileSync(f, "utf8"));
-        const ev = v.events ?? [];
-        out.push({
-          id: n.replace(/\.json$/, ""),
-          title: v.title || AgentSession.autoTitle(ev),
-          created: v.created ?? null,
-          updated: v.updated ?? statSync(f).mtimeMs,
-          engine: v.engine ?? null,
-          messages: ev.filter((e) => e.kind === "user").length,
-        });
-      } catch {}
-    }
-    return out.sort((x, y) => y.updated - x.updated);
-  }
-
-  listView() {
-    const list = this.list();
-    const cur = this.conv;
-    // 아직 저장 안 된 빈 새 대화도 맨 위에 보여 줍니다.
-    if (cur && !list.some((c) => c.id === cur.id)) list.unshift({ id: cur.id, title: "새 대화", created: cur.created, updated: cur.created, engine: this.engine, messages: 0, empty: true });
-    return list.map((c) => ({ ...c, current: c.id === cur?.id }));
-  }
-
   // 대기열: 에이전트가 일하는 중(또는 승인 카드가 남은 동안)에 보낸 메시지는 여기 두었다가, 끝나면 차례로 보냅니다.
   // 대화를 바꾸거나 새 대화를 열면 비웁니다. 허브를 끄면 사라집니다.
-  enqueue(engine, text, attachments = []) {
+  enqueue(engine, text, attachments = [], from = null) {
     text = String(text ?? "").trim();
     if (!text) throw new Error("보낼 말을 적어 주세요.");
     if (text.length > 20000) throw new Error("메시지가 너무 깁니다 (2만 자 안).");
     this.queue ??= [];
     if (this.queue.length >= 5) throw new Error("대기 중인 메시지가 이미 5개입니다. 지금 작업이 끝난 뒤 보내 주세요.");
-    const q = { id: randomBytes(4).toString("hex"), engine, text, attachments: Array.isArray(attachments) ? attachments.slice(0, 10) : [], t: Date.now() };
+    const q = { id: randomBytes(4).toString("hex"), engine, text, attachments: Array.isArray(attachments) ? attachments.slice(0, 10) : [], t: Date.now(), from };
     this.queue.push(q);
     this.drainSoon();
     return q;
@@ -479,7 +617,7 @@ export class AgentSession {
   }
 
   queueView() {
-    return (this.queue ?? []).map((q) => ({ id: q.id, text: q.text, files: q.attachments.length }));
+    return (this.queue ?? []).map((q) => ({ id: q.id, text: q.text, files: q.attachments.length, from: q.from ?? null }));
   }
 
   drainSoon() {
@@ -489,23 +627,50 @@ export class AgentSession {
 
   async drain() {
     if (this.child || this.approvals.size || this.starting || !this.queue?.length) return;
+    if (!this.project.canStart(this, this.queue[0].engine)) return; // 다른 대화가 끝나면 drainAll로 다시 옴
     const q = this.queue.shift();
     try {
-      await this.startSend(q.engine, q.text, q.attachments);
+      await this.startSend(q.engine, q.text, q.attachments, q.from);
     } catch (e) {
       this.push({ kind: "error", text: `대기 중이던 메시지를 보내지 못했습니다: ${e.message}\n${q.text.slice(0, 300)}` });
     }
   }
 
   // 보내기. 로그인 확인(1~2초) 동안 온 다음 메시지는 대기열로 가게 starting을 켜 둡니다.
-  async startSend(engine, text, attachments) {
+  async startSend(engine, text, attachments, from = null) {
     this.starting = true;
+    this.runEngine = engine;
     try {
-      await this.send(engine, text, await engineStatus(), attachments);
+      await this.send(engine, text, await engineStatus(), attachments, from);
     } finally {
       this.starting = false;
       if (!this.child) this.drainSoon(); // 못 보냈으면 그동안 들어온 메시지를 이어서 보냄
     }
+  }
+
+  // 다른 대화(from)의 에이전트가 보낸 메시지를 받습니다. 쉬고 있으면 바로, 일하는 중이면 끝난 뒤 받습니다.
+  receive(from, text) {
+    text = String(text ?? "").trim();
+    if (!text) throw new Error("보낼 말이 비어 있습니다.");
+    if ((this.agentMessages ?? 0) >= MAX_AGENT_MESSAGES)
+      throw new Error(`그 대화는 사람이 말하지 않는 사이에 다른 대화에서 메시지를 이미 ${MAX_AGENT_MESSAGES}번 받았습니다. 서로 끝없이 주고받지 않도록 더 보내지 않습니다. 사용자에게 알려 주세요.`);
+    const engine = this.engine === "cursor" ? "cursor" : "claude";
+    const q = this.enqueue(engine, text, [], from);
+    this.agentMessages = (this.agentMessages ?? 0) + 1;
+    return { queued: Boolean(this.child || this.starting || this.approvals.size || this.queue.length > 1), id: q.id };
+  }
+
+  // 다른 대화가 읽을 최근 내용: 사람·에이전트 메시지와 답 글만, 뒤에서부터 limit자까지
+  transcript(limit = 6000) {
+    const lines = [];
+    for (const e of packText(this.events)) {
+      if (e.kind === "user") lines.push(`[${e.from ? `${e.from.title} 대화에서 온 메시지` : "사용자"}] ${e.text}`);
+      else if (e.kind === "text" && e.text.trim()) lines.push(`[에이전트] ${e.text.trim()}`);
+      else if (e.kind === "done") lines.push(`(답 끝: ${e.result})`);
+    }
+    let out = lines.join("\n\n");
+    if (out.length > limit) out = "…(앞은 줄임)\n" + out.slice(-limit);
+    return out || "(아직 대화가 없습니다)";
   }
 
   ensureIdle() {
@@ -662,48 +827,6 @@ export class AgentSession {
     }
   }
 
-  reset() {
-    this.ensureIdle();
-    this.queue = [];
-    this.save();
-    if (!this.events.some((e) => e.kind === "user")) return; // 이미 빈 새 대화
-    this.start();
-  }
-
-  switchTo(id) {
-    this.ensureIdle();
-    if (id === this.conv?.id) return;
-    this.save();
-    this.open(id);
-  }
-
-  rename(id, title) {
-    title = String(title ?? "").trim().slice(0, 60);
-    if (id === this.conv?.id) {
-      this.conv.title = title || null;
-      this.save();
-      return;
-    }
-    const f = this.convFile(id);
-    const v = JSON.parse(readFileSync(f, "utf8"));
-    v.title = title || null;
-    writeFileSync(f, JSON.stringify(v, null, 1));
-  }
-
-  remove(id) {
-    if (id === this.conv?.id) {
-      this.ensureIdle();
-      try {
-        rmSync(this.convFile(id), { force: true });
-      } catch {}
-      const next = this.list()[0];
-      if (next) this.open(next.id);
-      else this.start();
-      return;
-    }
-    rmSync(this.convFile(id), { force: true });
-  }
-
   push(e) {
     const ev = { seq: ++this.seq, t: Date.now(), ...e };
     this.events.push(ev);
@@ -740,7 +863,8 @@ export class AgentSession {
     }
     return {
       engine: this.engine,
-      conv: { id: this.conv?.id ?? null, title: this.conv?.title || (this.events.length ? AgentSession.autoTitle(this.events) : "새 대화") },
+      chat: this.conv?.id ?? null,
+      conv: { id: this.conv?.id ?? null, title: this.title() },
       running: Boolean(this.child),
       events,
       hasMore,
@@ -824,7 +948,7 @@ export class AgentSession {
     return true;
   }
 
-  async send(engine, text, status, attachments = []) {
+  async send(engine, text, status, attachments = [], from = null) {
     if (this.child) throw new Error("에이전트가 답하는 중입니다.");
     this.seenImages = new Set();
     if (this.approvals.size) throw new Error("승인을 기다리는 변경이 있습니다. 먼저 승인하거나 거절해 주세요.");
@@ -842,9 +966,12 @@ export class AgentSession {
     this.engine = engine;
     // 그림·참고 폴더는 이 메시지 하나에만 붙습니다. 다음 메시지에는 다시 붙여야 합니다.
     this.refs = [];
-    this.push({ kind: "user", engine, model: this.hub.model?.(engine) || null, text, refs, files: files.map((f) => ({ name: f.name, label: f.name.replace(/^[a-z0-9]+-[0-9a-f]{6}-/, ""), image: IMAGE_EXT.has(path.extname(f.name).toLowerCase()) })) });
+    if (!from) this.agentMessages = 0; // 사람이 말하면 에이전트끼리 주고받은 수를 다시 셉니다
+    this.push({ kind: "user", engine, model: this.hub.model?.(engine) || null, text, refs, ...(from ? { from } : {}), files: files.map((f) => ({ name: f.name, label: f.name.replace(/^[a-z0-9]+-[0-9a-f]{6}-/, ""), image: IMAGE_EXT.has(path.extname(f.name).toLowerCase()) })) });
     this.save(); // 보낸 메시지는 바로 저장합니다
-    let sendText = text;
+    let sendText = from
+      ? `[MakerHub: 다른 대화에서 온 메시지]\n보낸 곳: ${from.projectName} · "${from.title}" (대화 번호 ${from.chat})\n사용자가 직접 쓴 메시지가 아니라 다른 대화의 에이전트가 보낸 메시지입니다. 답이나 결과를 돌려줘야 하면 mcp__makerhub__chat_send에 그 대화 번호를 넣어 보냅니다. 필요 없으면 보내지 않습니다.\n\n${text}`
+      : text;
     const notes = [];
     if (files.length) notes.push("사용자가 붙인 파일 (Read로 열어 보세요. 그림도 열 수 있습니다):", ...files.map((f) => `- ${f.abs}`));
     if (refShown.length)
@@ -852,7 +979,7 @@ export class AgentSession {
         engine === "cursor" ? "참고 폴더 (읽기용 복사본입니다. 여기서 고쳐도 원본에는 반영되지 않으니 고치지 마세요):" : "참고 폴더 (읽어서 참고합니다. 고칠 일이 있으면 먼저 사용자에게 묻습니다):",
         ...refShown.map((r) => (r.path === r.dir ? `- ${r.dir}` : `- ${r.path} (원본: ${r.dir})`)),
       );
-    if (notes.length) sendText = `${text}\n\n[MakerHub 첨부]\n${notes.join("\n")}`;
+    if (notes.length) sendText = `${sendText}\n\n[MakerHub 첨부]\n${notes.join("\n")}`;
     this.lastExtraDirs = [...(files.length ? [this.attachDir] : []), ...refShown.map((r) => r.path)];
     if (engine === "cursor") {
       this.shadow.sync(); // 최신 프로젝트 상태로 복사본을 맞춥니다
@@ -942,12 +1069,14 @@ export class AgentSession {
       this.push({ kind: "done", result: child.stopped ? "stopped" : this.gotResult ? "ok" : "error" });
       this.gotResult = false;
       this.save();
+      this.runEngine = null;
       this.drainSoon(); // 대기 중인 메시지가 있으면 이어서 보냅니다 (승인 카드가 남았으면 그 뒤에)
+      this.project.drainAll(); // 자리가 나기를 기다리던 다른 대화도
     });
   }
 
   claudeSpec(exe, text) {
-    const mcpConfig = path.join(this.hub.dataDir, "agent-mcp", `${this.key}.json`);
+    const mcpConfig = path.join(this.hub.dataDir, "agent-mcp", `${this.key}-${this.conv.id}.json`);
     mkdirSync(path.dirname(mcpConfig), { recursive: true });
     writeFileSync(
       mcpConfig,
@@ -968,7 +1097,7 @@ export class AgentSession {
       "--include-partial-messages",
       "--permission-mode", "default",
       // terminal_run은 허브가 실행 직전에 승인 카드를 띄우므로 여기서는 묻지 않게 둡니다 (두 번 묻지 않게).
-      "--allowedTools", "Read,Glob,Grep,LS,mcp__makerhub__plugin_list,mcp__makerhub__plugin_wait,mcp__makerhub__terminal_run,mcp__makerhub__terminal_wait,mcp__makerhub__terminal_read",
+      "--allowedTools", "Read,Glob,Grep,LS,mcp__makerhub__plugin_list,mcp__makerhub__plugin_wait,mcp__makerhub__terminal_run,mcp__makerhub__terminal_wait,mcp__makerhub__terminal_read,mcp__makerhub__chat_list,mcp__makerhub__chat_read,mcp__makerhub__chat_send",
       "--disallowedTools", "Bash,BashOutput,KillShell,WebFetch,WebSearch,Task,NotebookEdit,AskUserQuestion",
       "--permission-prompt-tool", "mcp__makerhub__approve",
       "--mcp-config", mcpConfig,
@@ -1081,6 +1210,11 @@ export class AgentSession {
       const isMcp = /^mcp/i.test(key);
       const detail = isMcp ? [args.toolName ?? args.name ?? "", inner.plugin, inner.tool].filter(Boolean).join(" · ") : args.path ?? args.pattern ?? args.globPattern ?? args.query ?? "";
       const termTool = isMcp && String(args.toolName ?? args.name ?? "").match(/terminal_(run|read|wait)/);
+      const chatTool = isMcp && String(args.toolName ?? args.name ?? "").match(/chat_(list|read|send)/);
+      if (chatTool) {
+        this.push({ kind: "tool", name: `mcp__makerhub__chat_${chatTool[1]}`, detail: "" });
+        return;
+      }
       if (termTool) {
         const run = termTool[1] === "run";
         this.push({ kind: "tool", name: `mcp__makerhub__terminal_${termTool[1]}`, detail: run ? String(inner.command ?? "").slice(0, 300) : "" });

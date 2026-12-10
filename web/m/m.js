@@ -338,8 +338,10 @@ ${help}`)) {
   const working = h("div", { class: "ag-working", hidden: true }, h("span", { class: "ag-spin" }), h("b", {}, "작업 중"), h("span", { class: "ag-working-time" }), h("span", { class: "ag-working-last" }), stopBtn);
   const queueBox = h("div", { class: "ag-queue", hidden: true });
   clearInterval(agentEls?.tick);
-  agentEls = { modeSel, mode: null, sel, model, convSel, conv: null, log, box, send, cur: null, items: new Map(), running: false, drawRefs, working, queueBox, steps: null, turnStart: null, lastStep: "" };
-  put(main, h("div", { class: "ag" }, h("div", { class: "ag-top" }, convSel, h("button", { "aria-label": "대화 목록", onclick: renderConvs }, "☰"), newBtn), h("div", { class: "ag-top" }, sel, model), log, working, queueBox, refsRow, chips, h("div", { class: "ag-compose" }, photo, folderBtn, picker, box, send), h("div", { class: "ag-mode-row" }, "실행 방식", modeSel)));
+  const others = h("div", { class: "ag-others", hidden: true });
+  PJ.chat = null; // 지금 보는 대화는 state로 다시 받습니다
+  agentEls = { modeSel, mode: null, sel, model, convSel, conv: null, log, box, send, cur: null, items: new Map(), running: false, drawRefs, working, queueBox, others, steps: null, turnStart: null, lastStep: "" };
+  put(main, h("div", { class: "ag" }, h("div", { class: "ag-top" }, convSel, h("button", { "aria-label": "대화 목록", onclick: renderConvs }, "☰"), newBtn), others, h("div", { class: "ag-top" }, sel, model), log, working, queueBox, refsRow, chips, h("div", { class: "ag-compose" }, photo, folderBtn, picker, box, send), h("div", { class: "ag-mode-row" }, "실행 방식", modeSel)));
   drawRefs();
   log.addEventListener("scroll", () => log.scrollTop < 80 && loadOlderPhone());
   loadPhoneConvs(convSel);
@@ -534,7 +536,7 @@ async function openProjectPath(rel) {
   showTab("files");
 }
 
-const STEP_LABEL = { mcp__makerhub__terminal_run: "명령 실행", mcp__makerhub__terminal_read: "터미널 출력 보기", mcp__makerhub__terminal_wait: "승인·결과 기다림", mcp__makerhub__plugin_wait: "승인·결과 기다림", mcp__makerhub__plugin_call: "플러그인 실행", mcp__makerhub__plugin_list: "플러그인 목록", Read: "읽음", read: "읽음", Glob: "파일 찾기", glob: "파일 찾기", Grep: "내용 찾기", grep: "내용 찾기", LS: "목록", ls: "목록", Edit: "고치기", MultiEdit: "여러 곳 고치기", Write: "쓰기" };
+const STEP_LABEL = { mcp__makerhub__chat_list: "다른 대화 목록 보기", mcp__makerhub__chat_read: "다른 대화 읽기", mcp__makerhub__chat_send: "다른 대화에 보내기", mcp__makerhub__terminal_run: "명령 실행", mcp__makerhub__terminal_read: "터미널 출력 보기", mcp__makerhub__terminal_wait: "승인·결과 기다림", mcp__makerhub__plugin_wait: "승인·결과 기다림", mcp__makerhub__plugin_call: "플러그인 실행", mcp__makerhub__plugin_list: "플러그인 목록", Read: "읽음", read: "읽음", Glob: "파일 찾기", glob: "파일 찾기", Grep: "내용 찾기", grep: "내용 찾기", LS: "목록", ls: "목록", Edit: "고치기", MultiEdit: "여러 곳 고치기", Write: "쓰기" };
 const fmtSec = (s) => (s < 60 ? `${s}초` : `${Math.floor(s / 60)}분 ${s % 60}초`);
 
 // 작업 과정은 한 묶음으로 모아 접었다 폈다 합니다. 작업하는 동안 펼치고, 답 글이 나오거나 끝나면 접습니다.
@@ -576,7 +578,7 @@ function drawQueue(queue = []) {
         "div",
         { class: "ag-queue-item" },
         h("span", { class: "ag-queue-tag" }, i ? `대기 ${i + 1}` : "다음에 보냄"),
-        h("span", { class: "ag-queue-text" }, q.text + (q.files ? ` (사진 ${q.files}장)` : "")),
+        h("span", { class: "ag-queue-text" }, (q.from ? `↪ ${q.from.title}: ` : "") + q.text + (q.files ? ` (사진 ${q.files}장)` : "")),
         h("button", { class: "link", onclick: async () => drawQueue((await post("/api/agent/unqueue", { id: q.id }).catch(handleErr))?.queue ?? []) }, "취소"),
       ),
     ),
@@ -629,7 +631,7 @@ function addEvent(ev) {
     A.turnStart = ev.t;
     A.lastStep = "시작하는 중";
   }
-  if (ev.kind === "user") A.log.append(h("div", { class: "ag-user" }, ev.text, ...(ev.refs ?? []).map((d) => h("div", { class: "ag-ref-line" }, "📁 " + (d.split(/[\\/]/).filter(Boolean).pop() ?? d))), ...(ev.files ?? []).filter((f) => f.image).map((f) => h("img", { src: pj(`/api/agent/attach-file?name=${encodeURIComponent(f.name)}`), alt: f.label, class: "ag-thumb" }))));
+  if (ev.kind === "user") A.log.append(h("div", { class: `ag-user${ev.from ? " from-chat" : ""}` }, ev.from ? h("div", { class: "ag-from" }, `↪ ${ev.from.projectName} · ${ev.from.title} 대화에서 온 메시지`) : null, ev.text, ...(ev.refs ?? []).map((d) => h("div", { class: "ag-ref-line" }, "📁 " + (d.split(/[\\/]/).filter(Boolean).pop() ?? d))), ...(ev.files ?? []).filter((f) => f.image).map((f) => h("img", { src: pj(`/api/agent/attach-file?name=${encodeURIComponent(f.name)}`), alt: f.label, class: "ag-thumb" }))));
   else if (ev.kind === "tool") {
     const label = `${STEP_LABEL[ev.name] ?? ev.name} ${relPath(ev.detail)}`.trim();
     A.lastStep = label;
@@ -744,6 +746,8 @@ async function pollAgent(fresh = false) {
     // PC나 다른 곳에서 대화를 바꿨으면 다시 그립니다.
     if (s.conv?.id && A.conv && A.conv !== s.conv.id) return renderAgent();
     if (s.conv?.id && !A.conv) A.conv = s.conv.id;
+    PJ.chat = A.conv;
+    drawOthers(s.others ?? []);
     // 로그인 상태는 조금 늦게 새로 올 수 있어, 바뀌면 목록을 다시 채웁니다.
     const engKey = JSON.stringify(s.engines);
     if (A.engKey !== engKey) {
@@ -985,11 +989,34 @@ async function renderToolDetail() {
   );
 }
 
+// 같은 프로젝트에서 일하는 중이거나 승인을 기다리는 다른 대화. 누르면 그 대화로 갑니다.
+function drawOthers(others) {
+  const box = agentEls?.others;
+  if (!box) return;
+  const key = JSON.stringify(others);
+  if (box.dataset.key === key) return;
+  box.dataset.key = key;
+  box.hidden = !others.length;
+  put(
+    box,
+    h("span", { class: "ag-others-label" }, "다른 대화"),
+    ...others.map((c) =>
+      h(
+        "button",
+        { class: `ag-other ${c.pending ? "pending" : c.running ? "running" : "queued"}`, onclick: () => post("/api/agent/switch", { id: c.id }).then(() => renderAgent(), handleErr) },
+        h("i", { class: "dot" }),
+        c.title,
+        c.pending ? ` · 승인 ${c.pending}` : "",
+      ),
+    ),
+  );
+}
+
 // 대화 목록
 async function loadPhoneConvs(sel) {
   try {
     const { sessions } = await api("/api/agent/sessions");
-    put(sel, sessions.map((c) => h("option", { value: c.id }, `${c.current ? "● " : ""}${c.title}${c.messages ? ` (${c.messages})` : ""}`)));
+    put(sel, sessions.map((c) => h("option", { value: c.id }, `${c.current ? "● " : ""}${c.title}${c.messages ? ` (${c.messages})` : ""}${c.pending ? " · 승인 필요" : c.running ? " · 일하는 중" : ""}`)));
     sel.value = sessions.find((c) => c.current)?.id ?? "";
   } catch {}
 }
@@ -1017,7 +1044,7 @@ async function renderConvs() {
           h(
             "div",
             { class: "m-conv" },
-            h("button", { class: "m-item", onclick: () => (c.current ? renderAgent() : act("switch", { id: c.id })) }, h("span", { class: "t" }, h("b", {}, `${c.current ? "● " : ""}${c.title}`), h("small", {}, c.messages ? `메시지 ${c.messages}개` : "비어 있음"))),
+            h("button", { class: "m-item", onclick: () => (c.current ? renderAgent() : act("switch", { id: c.id })) }, h("span", { class: "t" }, h("b", {}, `${c.current ? "● " : ""}${c.title}`), h("small", {}, [c.pending ? "승인 필요" : c.running ? "일하는 중" : c.queue ? "기다리는 중" : null, c.messages ? `메시지 ${c.messages}개` : "비어 있음"].filter(Boolean).join(" · ")))),
             c.empty ? null : h("button", { "aria-label": "이름 바꾸기", onclick: () => ((t) => t != null && act("rename", { id: c.id, title: t }))(prompt("대화 이름", c.title)) }, "✎"),
             c.empty ? null : h("button", { "aria-label": "지우기", onclick: () => confirm(`"${c.title}" 대화를 지울까요? 되돌릴 수 없습니다.`) && act("delete", { id: c.id }) }, "🗑"),
           ),

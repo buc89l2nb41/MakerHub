@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>MakerHub</title>
   <link rel="stylesheet" href="vendor/xterm.css">
-  <link rel="stylesheet" href="app.css?v=47">
+  <link rel="stylesheet" href="app.css?v=48">
 </head>
 <body>
   <!-- 처음 화면: 프로젝트 목록 + 새 프로젝트 / 폴더 열기 -->
@@ -102,7 +102,7 @@
     // 작업 화면은 프로젝트 탭(index.html) 안에서만 씁니다.
     if (window.top === window.self) location.replace("/");
   </script>
-  <script src="m/pj.js?v=1"></script>
+  <script src="m/pj.js?v=2"></script>
   <script>PJ.dir = new URLSearchParams(location.search).get("project") ?? "";</script>
   <script src="vendor/xterm.js"></script>
   <script src="vendor/addon-fit.js"></script>
@@ -111,8 +111,8 @@
   <script src="m/md.js?v=2"></script>
   <script src="app.js?v=15"></script>
   <script src="project.js?v=17"></script>
-  <script src="agent.js?v=36"></script>
-  <script src="terminal.js?v=11"></script>
+  <script src="agent.js?v=38"></script>
+  <script src="terminal.js?v=12"></script>
   <script src="preview.js?v=3"></script>
   <script src="setup.js?v=13"></script>
   <script src="phone.js?v=3"></script>

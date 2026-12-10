@@ -67,7 +67,7 @@ async function renderTerm() {
     const r = await api("/api/pty/tabs");
     MT.tabs = r.tabs;
     MT.max = r.max ?? 8;
-    MT.agentTab = r.agentTab ?? null;
+    MT.agentTabs = r.agentTabs ?? [];
     MT.busy = r.busy ?? [];
   } catch (e) {
     put(main, h("p", { class: "msg bad" }, e.message));
@@ -82,8 +82,8 @@ async function renderTerm() {
       ...MT.tabs.map((n, i) =>
         h(
           "span",
-          { class: `mt-tab${n === MT.tab ? " on" : ""}${n === MT.agentTab ? " agent" : ""}${MT.busy?.includes(n) ? " busy" : ""}` },
-          h("button", { onclick: () => ((MT.tab = n), renderTerm()) }, n === MT.agentTab ? `${i + 1} 에이전트` : `PS ${i + 1}`),
+          { class: `mt-tab${n === MT.tab ? " on" : ""}${MT.agentTabs?.includes(n) ? " agent" : ""}${MT.busy?.includes(n) ? " busy" : ""}` },
+          h("button", { onclick: () => ((MT.tab = n), renderTerm()) }, MT.agentTabs?.includes(n) ? `${i + 1} 에이전트` : `PS ${i + 1}`),
           n === MT.tab
             ? h(
                 "button",

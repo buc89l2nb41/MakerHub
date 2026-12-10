@@ -13,7 +13,7 @@ import os from "node:os";
 import { newSecret } from "./approval.mjs";
 import { JobRunner } from "./jobs.mjs";
 import { pickFolder } from "./pickfolder.mjs";
-import { AgentSession, engineStatus, engineStatusNow, openLoginWindow, logoutEngine, CLAUDE_MODELS, cursorModels, validModel, setCursorKeySource, resetEngineCache } from "./agent.mjs";
+import { ProjectAgent, engineStatus, engineStatusNow, openLoginWindow, logoutEngine, CLAUDE_MODELS, cursorModels, validModel, setCursorKeySource, resetEngineCache } from "./agent.mjs";
 import { TerminalSession } from "./terminal.mjs";
 import { PtySession, ptyAvailable, ptyLoadError } from "./pty.mjs";
 import { tailscaleStatus, tailscaleLogin, openPage, loadCatalog } from "./setup.mjs";
@@ -41,13 +41,14 @@ const HUB_SECRET = newSecret();
 const jobRunner = new JobRunner({ secret: HUB_SECRET });
 const HOST = "127.0.0.1";
 
-// 에이전트 창: 프로젝트마다 대화 하나. 승인 도구는 이 토큰으로 허브를 부릅니다 (켜질 때마다 새로 만듦).
-// 에이전트마다 표(token)가 다릅니다. 여러 프로젝트의 에이전트가 동시에 일해도 명령과 승인이 자기 프로젝트로만 갑니다.
+// 에이전트 창: 프로젝트마다 대화 여러 개(ProjectAgent), 대화마다 에이전트가 따로 돕니다. 승인 도구는 표(token)로 허브를 부릅니다.
+// 대화마다 표가 다릅니다(켜질 때마다 새로 만듦). 여러 대화가 동시에 일해도 명령과 승인이 자기 대화로만 갑니다.
+const agentSessions = new Map(); // 폴더 → ProjectAgent
+const allChats = () => [...agentSessions.values()].flatMap((p) => p.all());
 const agentByToken = (req) => {
   const t = req.headers["x-makerhub-agent-token"];
-  return t ? [...agentSessions.values()].find((x) => x.hub.token === t) : undefined;
+  return t ? allChats().find((x) => x.hub.token === t) : undefined;
 };
-const agentSessions = new Map();
 // 진짜 터미널: 프로젝트마다 PowerShell(ConPTY) 여러 개 (탭). 탭 번호는 프로젝트 안에서 1부터.
 const ptySessions = new Map(); // "폴더|탭" → PtySession
 const ptyTabs = new Map(); // 폴더 → 탭 번호 목록
@@ -138,7 +139,9 @@ function ptySession(dir, tab = 1) {
 // ---------- 에이전트가 터미널에서 명령 실행 (사람이 명령마다 승인) ----------
 // 에이전트 명령은 사람 터미널을 건드리지 않게 "에이전트" 탭 하나에서 실행합니다. 화면에서 그대로 보이고,
 // 그 탭에서 사람이 직접 멈추거나(Ctrl+C) 칠 수도 있습니다. 앞 명령이 아직 돌고 있으면(서버 등) 새 탭을 엽니다.
-const agentTabs = new Map(); // 폴더 → { tab, busy }
+const agentTabs = new Map(); // "폴더|대화 번호" → { tab, busy } (대화마다 자기 터미널 탭)
+const agentTabKey = (s) => `${path.resolve(s.dir)}|${s.conv.id}`;
+const agentTabsOf = (key) => [...agentTabs].filter(([k]) => k.startsWith(`${key}|`)).map(([, v]) => v);
 const stripAnsi = (s) =>
   String(s)
     .replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, "")
@@ -150,8 +153,7 @@ const stripAnsi = (s) =>
 // 터미널이 PowerShell 프롬프트(PS ...>)에서 기다리는지. 아니면 그 안에서 프로그램(개발 서버 등)이 돌고 있는 것입니다.
 const PROMPT_RE = /PS [A-Za-z]:[^>]*>\s*$/;
 function ptyBusy(key, n) {
-  const a = agentTabs.get(key);
-  if (a?.tab === n && a.busy) return true;
+  if (agentTabsOf(key).some((a) => a.tab === n && a.busy)) return true;
   const t = ptySessions.get(`${key}|${n}`);
   if (!t?.proc) return false; // 아직 안 켰거나 끝난 터미널은 새로 켜서 씀
   const tail = stripAnsi(t.buffer.slice(-2000));
@@ -168,10 +170,10 @@ function ptyBusyList(dir) {
 function agentTabLabel(key, n) {
   return `터미널 ${ptyTabList(key).indexOf(n) + 1}`;
 }
-function agentTerminalTab(dir) {
-  const key = path.resolve(dir);
+function agentTerminalTab(s) {
+  const key = path.resolve(s.dir);
   const tabs = ptyTabList(key);
-  const cur = agentTabs.get(key);
+  const cur = agentTabs.get(agentTabKey(s));
   // 사람이 그 탭에서 Ctrl+C로 멈췄으면 끝 표시 없이 프롬프트(PS ...>)로 돌아와 있습니다. 그러면 다시 씁니다.
   if (cur?.busy && /PS [A-Za-z]:[^>]*>\s*$/.test(stripAnsi(ptySessions.get(`${key}|${cur.tab}`)?.buffer.slice(-2000) ?? ""))) cur.busy = false;
   if (cur && tabs.includes(cur.tab) && !cur.busy) return cur;
@@ -179,7 +181,7 @@ function agentTerminalTab(dir) {
   const n = Math.max(0, ...tabs) + 1;
   tabs.push(n);
   const t = { tab: n, busy: false };
-  agentTabs.set(key, t);
+  agentTabs.set(agentTabKey(s), t);
   return t;
 }
 async function agentTerminalRun(s, command, waitSec, onStart) {
@@ -193,7 +195,7 @@ async function agentTerminalRun(s, command, waitSec, onStart) {
   if (auto && !auto.allow) return { ran: false, text: auto.reason };
   if (!auto && !(await s.requestApproval("terminal_run", { command, cwd: key }))) return { ran: false, text: "사용자가 거절해서 실행하지 않았습니다. 다른 방법을 묻거나 제안해 주세요." };
   onStart?.();
-  const at = agentTerminalTab(key);
+  const at = agentTerminalTab(s);
   const label = agentTabLabel(key, at.tab);
   const t = ptySession(key, at.tab);
   if (!t.proc) t.restart();
@@ -301,12 +303,13 @@ function agentPluginStart(s, b, approve) {
 
 function agentTerminalRead(s, tab) {
   const key = path.resolve(s.dir);
-  const n = Number(tab) || agentTabs.get(key)?.tab;
+  const mine = agentTabs.get(agentTabKey(s));
+  const n = Number(tab) || mine?.tab;
   if (!n || !ptyTabList(key).includes(n)) return { text: "읽을 터미널이 없습니다. 에이전트가 아직 명령을 실행하지 않았거나 그 터미널이 닫혔습니다." };
   const t = ptySessions.get(`${key}|${n}`);
   let text = stripAnsi(t?.buffer ?? "").trim();
   if (text.length > 8000) text = "…(앞은 줄임)\n" + text.slice(-8000);
-  const busy = agentTabs.get(key)?.tab === n && agentTabs.get(key)?.busy;
+  const busy = agentTabsOf(key).some((a) => a.tab === n && a.busy);
   return { text: `${agentTabLabel(key, n)}${busy ? " (에이전트 명령이 아직 실행 중)" : ""}의 최근 출력:\n${text || "(출력 없음)"}` };
 }
 
@@ -318,22 +321,49 @@ function termSession(dir) {
   return termSessions.get(key);
 }
 
-function agentSession(dir) {
+function agentProject(dir) {
   const key = path.resolve(dir);
   if (!agentSessions.has(key))
     agentSessions.set(
       key,
-      new AgentSession(key, {
-        url: () => `http://${HOST}:${PORT}/`,
-        token: randomBytes(24).toString("hex"),
-        mcpScript: path.join(ROOT, "server", "agent-mcp.mjs"),
-        dataDir: DATA,
-        model: (engine) => settings.agent?.models?.[engine] || null,
-        onEvent: (s, ev) => notifier.onAgent(s, projectName(key), ev),
-        pluginOutputDirs: () => [...tools.values()].filter((t) => t.m.kind === "mcp" && t.m.files.outputDir).map((t) => t.m.files.outputDir),
-      }),
+      new ProjectAgent(
+        key,
+        () => ({
+          url: () => `http://${HOST}:${PORT}/`,
+          token: randomBytes(24).toString("hex"),
+          mcpScript: path.join(ROOT, "server", "agent-mcp.mjs"),
+          dataDir: DATA,
+          model: (engine) => settings.agent?.models?.[engine] || null,
+          onEvent: (s, ev) => notifier.onAgent(s, projectName(key), ev),
+          pluginOutputDirs: () => [...tools.values()].filter((t) => t.m.kind === "mcp" && t.m.files.outputDir).map((t) => t.m.files.outputDir),
+        }),
+        () => projectName(key),
+      ),
     );
   return agentSessions.get(key);
+}
+// 다른 대화에게 보내기·읽기(chat_*): 열려 있는 프로젝트의 대화들. 대화 번호로 찾습니다.
+function chatDirectory(from) {
+  const out = [];
+  for (const dir of projects.open) {
+    let P;
+    try {
+      P = agentProject(dir);
+    } catch {
+      continue;
+    }
+    for (const c of P.listView().filter((c) => !c.empty).slice(0, 15))
+      out.push({ chat: c.id, project: projectName(dir), title: c.title, state: c.running ? "일하는 중" : c.pending ? "승인 기다리는 중" : "쉬는 중", updated: new Date(c.updated).toISOString(), me: c.id === from.conv.id });
+  }
+  return out;
+}
+function findChat(id) {
+  id = String(id ?? "").trim();
+  for (const dir of projects.open) {
+    const P = agentProject(dir);
+    if (P.chats.has(id) || existsSync(path.join(P.convDir, `${id}.json`))) return P.chat(id);
+  }
+  throw new Error(`대화 번호 ${id}를 찾지 못했습니다. chat_list로 번호를 확인해 주세요 (MakerHub에 열려 있는 프로젝트의 대화만 됩니다).`);
 }
 
 mkdirSync(DATA, { recursive: true });
@@ -389,8 +419,9 @@ function projectName(dir) {
 }
 function projectTabs() {
   return projects.open.map((dir) => {
-    const s = agentSessions.get(path.resolve(dir));
-    return { dir, name: projectName(dir), running: Boolean(s?.child || s?.starting), pending: s?.approvals.size ?? 0, queue: s?.queue?.length ?? 0 };
+    const chats = agentSessions.get(path.resolve(dir))?.all() ?? [];
+    const sum = (f) => chats.reduce((n, s) => n + f(s), 0);
+    return { dir, name: projectName(dir), running: chats.some((s) => s.child || s.starting), pending: sum((s) => s.approvals.size), queue: sum((s) => s.queue?.length ?? 0) };
   });
 }
 function rememberProject(dir) {
@@ -977,7 +1008,7 @@ async function handler(req, res, remote = null) {
       const { engine } = await body(req);
       if (engine !== "claude" && engine !== "cursor") return send(res, 400, { error: "엔진 이름이 이상합니다." });
       // 답하는 중인 에이전트가 그 엔진을 쓰고 있으면 먼저 멈춥니다.
-      for (const s of agentSessions.values()) if (s.child && s.engine === engine) await s.stop();
+      for (const s of allChats()) if (s.child && s.engine === engine) await s.stop();
       return send(res, 200, await logoutEngine(engine));
     }
 
@@ -1066,7 +1097,7 @@ async function handler(req, res, remote = null) {
       if (req.method === "GET" && url.pathname === "/api/pty/info") return send(res, 200, { available: ptyAvailable(), error: ptyLoadError() });
       if (!cur) return send(res, 400, { error: "먼저 프로젝트를 열어 주세요." });
       const tabs = ptyTabList(cur);
-      if (req.method === "GET" && url.pathname === "/api/pty/tabs") return send(res, 200, { tabs, max: MAX_PTY_TABS, agentTab: agentTabs.get(path.resolve(cur))?.tab ?? null, busy: ptyBusyList(cur) });
+      if (req.method === "GET" && url.pathname === "/api/pty/tabs") return send(res, 200, { tabs, max: MAX_PTY_TABS, agentTabs: agentTabsOf(path.resolve(cur)).map((a) => a.tab), busy: ptyBusyList(cur) });
       // 화면의 [터미널에서 실행]·입력칸: 고른 터미널에서 프로그램이 돌고 있으면(개발 서버 등) 명령이 그 프로그램에
       // 들어가 버리므로, 비어 있는 터미널(없으면 새 터미널)에서 실행합니다. 어느 탭에서 실행했는지 돌려줍니다.
       if (req.method === "POST" && url.pathname === "/api/pty/run") {
@@ -1074,7 +1105,7 @@ async function handler(req, res, remote = null) {
         const key = path.resolve(cur);
         let n = Number(tab) || tabs[0];
         if (!tabs.includes(n) || ptyBusy(key, n)) {
-          n = tabs.find((x) => !ptyBusy(key, x) && agentTabs.get(key)?.tab !== x);
+          n = tabs.find((x) => !ptyBusy(key, x) && !agentTabsOf(key).some((a) => a.tab === x));
           if (!n) {
             if (tabs.length >= MAX_PTY_TABS) return send(res, 400, { error: `모든 터미널(${MAX_PTY_TABS}개)에서 프로그램이 실행 중입니다. 하나를 멈추거나 닫아 주세요.` });
             n = Math.max(0, ...tabs) + 1;
@@ -1192,6 +1223,23 @@ async function handler(req, res, remote = null) {
         if (url.pathname === "/api/agent/terminal-wait") return send(res, 200, await agentCmdWait(b.id));
         return send(res, 200, await agentCmdStart(s, b.command, b.wait));
       }
+      // 에이전트끼리: 다른 대화 목록·읽기·보내기 (같은 프로젝트와 MakerHub에 열린 다른 프로젝트)
+      if (req.method === "POST" && ["/api/agent/chat-list", "/api/agent/chat-read", "/api/agent/chat-send"].includes(url.pathname)) {
+        const s = agentByToken(req);
+        if (!s) return send(res, 403, { error: "토큰이 맞지 않습니다." });
+        const b = await body(req, 100000);
+        try {
+          if (url.pathname === "/api/agent/chat-list") return send(res, 200, { text: JSON.stringify({ me: s.conv.id, chats: chatDirectory(s) }, null, 1) });
+          const t = findChat(b.chat);
+          if (url.pathname === "/api/agent/chat-read") return send(res, 200, { text: `${projectName(t.dir)} · "${t.title()}" (대화 번호 ${t.conv.id}, ${t.child ? "일하는 중" : "쉬는 중"})\n\n${t.transcript(Math.max(1000, Math.min(20000, Number(b.chars) || 6000)))}` });
+          if (t === s) throw new Error("자기 대화에는 보낼 수 없습니다.");
+          const from = { chat: s.conv.id, title: s.title(), projectName: projectName(s.dir), dir: s.dir };
+          const r = t.receive(from, b.text);
+          return send(res, 200, { text: `${projectName(t.dir)} · "${t.title()}" 대화에 보냈습니다. ${r.queued ? "그 대화가 일하는 중이라 지금 일이 끝난 뒤에 받습니다." : "그 대화의 에이전트가 바로 받아 일을 시작합니다."} 답은 나중에 이 대화로 메시지가 되어 옵니다.` });
+        } catch (e) {
+          return send(res, 200, { error: true, text: e.message });
+        }
+      }
       // 모델 고르기 (프로젝트와 상관없이 엔진마다 하나)
       if (req.method === "GET" && url.pathname === "/api/agent/models") {
         const cur = settings.agent?.models ?? {};
@@ -1207,12 +1255,53 @@ async function handler(req, res, remote = null) {
         return send(res, 200, { ok: true, engine, model });
       }
       if (!cur) return send(res, 400, { error: "먼저 프로젝트를 열어 주세요." });
-      const s = agentSession(cur);
+      const P = agentProject(cur);
+      // 프로젝트 전체에 대한 것: 대화 목록·새 대화·바꾸기·이름·지우기·실행 방식
+      if (req.method === "GET" && url.pathname === "/api/agent/sessions") return send(res, 200, { sessions: P.listView() });
+      if (req.method === "POST" && url.pathname === "/api/agent/new") return send(res, 200, { ok: true, chat: P.newChat().conv.id });
+      if (req.method === "POST" && url.pathname === "/api/agent/switch") {
+        const { id } = await body(req);
+        P.setCurrent(String(id ?? ""));
+        return send(res, 200, { ok: true, sessions: P.listView() });
+      }
+      if (req.method === "POST" && url.pathname === "/api/agent/rename") {
+        const { id, title } = await body(req);
+        P.rename(String(id ?? ""), title);
+        return send(res, 200, { ok: true, sessions: P.listView() });
+      }
+      if (req.method === "POST" && url.pathname === "/api/agent/delete") {
+        const { id } = await body(req);
+        P.remove(String(id ?? ""));
+        return send(res, 200, { ok: true, sessions: P.listView() });
+      }
+      if (req.method === "POST" && url.pathname === "/api/agent/mode") {
+        const { mode } = await body(req);
+        return send(res, 200, await P.setMode(mode));
+      }
+      // 승인 카드는 어느 대화의 것인지 번호로 찾습니다 (다른 대화를 보고 있어도 고를 수 있게).
+      if (req.method === "POST" && url.pathname === "/api/agent/decide") {
+        const { id, allow, remember } = await body(req);
+        const owner = P.all().find((c) => c.approvals.has(String(id)));
+        if (!owner) return send(res, 400, { error: "이미 끝난 승인 요청입니다." });
+        owner.decide(String(id), allow === true, remember === true);
+        return send(res, 200, { ok: true });
+      }
+      // 나머지는 대화 하나: ?chat=대화 번호 (없으면 지금 보는 대화)
+      let s;
+      try {
+        s = P.chat(url.searchParams.get("chat"));
+      } catch (e) {
+        return send(res, e.status ?? 400, { error: e.message });
+      }
       if (req.method === "GET" && url.pathname === "/api/agent/state") {
         const after = Number(url.searchParams.get("after") ?? 0);
         const fresh = url.searchParams.get("fresh") === "1";
         const engines = await (fresh && after ? engineStatus(true) : engineStatusNow(fresh)); // 처음 열 때는 기다리지 않음
-        return send(res, 200, { engines, ...s.view(after, Number(url.searchParams.get("limit") ?? 0)) });
+        // 같은 프로젝트에서 일하는 중이거나 승인을 기다리는 다른 대화 (연 대화만 보므로 가볍습니다)
+        const others = P.all()
+          .filter((c) => c !== s && c.busy())
+          .map((c) => ({ id: c.conv.id, title: c.title(), running: Boolean(c.child || c.starting), pending: c.approvals.size, queue: c.queue?.length ?? 0 }));
+        return send(res, 200, { engines, others, ...s.view(after, Number(url.searchParams.get("limit") ?? 0)) });
       }
       // 위로 올렸을 때 더 오래된 대화
       if (req.method === "GET" && url.pathname === "/api/agent/older") return send(res, 200, s.older(url.searchParams.get("before"), url.searchParams.get("limit")));
@@ -1220,7 +1309,8 @@ async function handler(req, res, remote = null) {
         const { engine, text, attachments } = await body(req, 200000);
         const eng = engine === "cursor" ? "cursor" : "claude";
         // 일하는 중이거나, 막 보내는 중이거나, 승인 카드가 남아 있으면 대기열에 넣었다가 끝나면 보냅니다.
-        if (s.child || s.starting || s.approvals.size || s.queue?.length) return send(res, 200, { ok: true, queued: s.enqueue(eng, text, attachments).id, queue: s.queueView() });
+        // 한 프로젝트에서 동시에 일하는 대화 수가 다 찼으면(Cursor는 한 대화) 자리가 날 때까지 기다립니다.
+        if (s.child || s.starting || s.approvals.size || s.queue?.length || !P.canStart(s, eng)) return send(res, 200, { ok: true, queued: s.enqueue(eng, text, attachments).id, queue: s.queueView(), waitSlot: !P.canStart(s, eng) });
         await s.startSend(eng, text, attachments);
         return send(res, 200, { ok: true });
       }
@@ -1262,36 +1352,6 @@ async function handler(req, res, remote = null) {
       }
       if (req.method === "POST" && url.pathname === "/api/agent/stop") {
         await s.stop();
-        return send(res, 200, { ok: true });
-      }
-      if (req.method === "POST" && url.pathname === "/api/agent/new") {
-        s.reset();
-        return send(res, 200, { ok: true });
-      }
-      // 대화 목록: 보기, 바꾸기, 이름 바꾸기, 지우기
-      if (req.method === "GET" && url.pathname === "/api/agent/sessions") return send(res, 200, { sessions: s.listView() });
-      if (req.method === "POST" && url.pathname === "/api/agent/switch") {
-        const { id } = await body(req);
-        s.switchTo(String(id ?? ""));
-        return send(res, 200, { ok: true, sessions: s.listView() });
-      }
-      if (req.method === "POST" && url.pathname === "/api/agent/rename") {
-        const { id, title } = await body(req);
-        s.rename(String(id ?? ""), title);
-        return send(res, 200, { ok: true, sessions: s.listView() });
-      }
-      if (req.method === "POST" && url.pathname === "/api/agent/delete") {
-        const { id } = await body(req);
-        s.remove(String(id ?? ""));
-        return send(res, 200, { ok: true, sessions: s.listView() });
-      }
-      if (req.method === "POST" && url.pathname === "/api/agent/mode") {
-        const { mode } = await body(req);
-        return send(res, 200, await s.setMode(mode));
-      }
-      if (req.method === "POST" && url.pathname === "/api/agent/decide") {
-        const { id, allow, remember } = await body(req);
-        s.decide(String(id), allow === true, remember === true);
         return send(res, 200, { ok: true });
       }
       return send(res, 404, { error: "없는 주소입니다." });
@@ -1488,7 +1548,7 @@ function shutdown() {
   if (shuttingDown) return;
   shuttingDown = true;
   console.log("허브를 끕니다. 허브가 켠 도구도 같이 끕니다.");
-  for (const s of agentSessions.values()) s.save();
+  for (const p of agentSessions.values()) p.save();
   for (const { m, p } of tools.values()) {
     p.stopSync();
     delete pids[m.id];
@@ -1520,7 +1580,7 @@ if (PARENT_PIPE) {
 export async function shutdownHub() {
   if (shuttingDown) return;
   shuttingDown = true;
-  await Promise.all([...agentSessions.values()].map((s) => s.stop().catch(() => {})));
+  await Promise.all([...agentSessions.values()].map((p) => p.stop().catch(() => {})));
   await Promise.all([...termSessions.values()].map((s) => s.kill().catch(() => {})));
   for (const s of staticViews.values()) s.stop();
   for (const s of ptySessions.values()) s.kill();

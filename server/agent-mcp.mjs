@@ -4,6 +4,7 @@
 // plugin_list: 허브에 붙은 MCP 플러그인과 그 도구(입력 모양, 무료/유료)를 봅니다. 승인 없이 됩니다.
 // plugin_call: 플러그인 도구 하나를 실행합니다. Claude Code가 부르기 전에 approve로 사람 승인을 받고,
 //              허브가 실행해 결과(상태, 파일 경로, 작은 그림)를 돌려줍니다. 유료 도구는 사람이 그 입력 그대로 승인한 경우만 됩니다.
+// chat_list·chat_read·chat_send: MakerHub의 다른 대화를 보고, 읽고, 메시지를 보냅니다 (대화끼리 일 나누기).
 // 표준 출력은 MCP 메시지 전용입니다.
 const HUB = process.env.MAKERHUB_URL;
 const TOKEN = process.env.MAKERHUB_AGENT_TOKEN;
@@ -70,6 +71,30 @@ const TOOLS = [
     name: "terminal_read",
     description: "MakerHub 터미널 탭의 최근 출력을 읽습니다 (승인 없이 됨). tab을 비우면 에이전트가 명령을 실행한 탭입니다. 계속 도는 명령(서버 등)의 오류나 상태를 볼 때 씁니다.",
     inputSchema: { type: "object", properties: { tab: { type: "number", description: "터미널 탭 번호 (비우면 에이전트 탭)" } } },
+  },
+  {
+    name: "chat_list",
+    description: "MakerHub의 다른 대화 목록을 봅니다: 이 프로젝트와 MakerHub에 열려 있는 다른 프로젝트의 대화 번호, 프로젝트, 제목, 상태(일하는 중/쉬는 중). me는 이 대화입니다. 승인 없이 됩니다.",
+    inputSchema: { type: "object", properties: {} },
+  },
+  {
+    name: "chat_read",
+    description: "다른 대화의 최근 내용(사용자 메시지와 에이전트 답)을 읽습니다. 그 대화를 방해하지 않습니다. 승인 없이 됩니다.",
+    inputSchema: {
+      type: "object",
+      properties: { chat: { type: "string", description: "대화 번호 (chat_list의 chat)" }, chars: { type: "number", description: "뒤에서부터 읽을 글자 수 (기본 6000, 최대 20000)" } },
+      required: ["chat"],
+    },
+  },
+  {
+    name: "chat_send",
+    description:
+      "다른 대화의 에이전트에게 메시지를 보냅니다. 그 대화가 쉬고 있으면 바로 받아 일하고, 일하는 중이면 끝난 뒤 받습니다. 답은 기다리지 않고 돌아오며, 상대가 답을 보내면 나중에 이 대화에 메시지로 옵니다. 일을 맡길 때는 무엇을, 어디에, 끝나면 무엇을 돌려줄지 분명히 적습니다.",
+    inputSchema: {
+      type: "object",
+      properties: { chat: { type: "string", description: "받을 대화 번호 (chat_list의 chat)" }, text: { type: "string", description: "보낼 메시지" } },
+      required: ["chat", "text"],
+    },
   },
 ];
 
@@ -158,6 +183,14 @@ async function handle(msg) {
       return reply(id, await hub("/api/agent/plugin-wait", { id: params.arguments?.id }, 5 * 60 * 1000).then(pluginReply, (e) => ({ content: [{ type: "text", text: `기다리지 못했습니다: ${e.message}` }], isError: true })));
     if (params?.name === "terminal_wait") return reply(id, await terminal("/api/agent/terminal-wait", { id: params.arguments?.id }, 5 * 60 * 1000));
     if (params?.name === "terminal_read") return reply(id, await terminal("/api/agent/terminal-read", { tab: params.arguments?.tab }, 30000));
+    if (["chat_list", "chat_read", "chat_send"].includes(params?.name))
+      return reply(
+        id,
+        await hub(`/api/agent/${params.name.replace("_", "-")}`, params.arguments ?? {}, 30000).then(
+          (r) => ({ content: [{ type: "text", text: r.text ?? JSON.stringify(r) }], isError: r.error === true }),
+          (e) => ({ content: [{ type: "text", text: `하지 못했습니다: ${e.message}` }], isError: true }),
+        ),
+      );
     if (params?.name !== "approve" || APPROVE_IN_CALL) return fail(id, -32602, `모르는 도구입니다: ${params?.name}`);
     const decision = await approve(params.arguments ?? {});
     return reply(id, { content: [{ type: "text", text: JSON.stringify(decision) }] });

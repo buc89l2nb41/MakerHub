@@ -162,7 +162,7 @@ async function ptyTabs() {
     const r = await api("/api/pty/tabs");
     TM.tabs = r.tabs;
     TM.max = r.max;
-    TM.agentTab = r.agentTab ?? null;
+    TM.agentTabs = r.agentTabs ?? [];
     TM.busy = r.busy ?? [];
   } catch {
     return;
@@ -179,10 +179,10 @@ function drawTabs() {
       h(
         "span",
         {
-          class: `term-tab${n === TM.tab ? " on" : ""}${n === TM.agentTab ? " agent" : ""}${TM.busy?.includes(n) ? " busy" : ""}`,
-          title: (n === TM.agentTab ? `터미널 ${i + 1}: 에이전트가 승인받은 명령을 실행하는 곳` : `PowerShell ${i + 1}`) + (TM.busy?.includes(n) ? " · 프로그램 실행 중 ([터미널에서 실행]은 다른 터미널에서 실행됨)" : ""),
+          class: `term-tab${n === TM.tab ? " on" : ""}${TM.agentTabs?.includes(n) ? " agent" : ""}${TM.busy?.includes(n) ? " busy" : ""}`,
+          title: (TM.agentTabs?.includes(n) ? `터미널 ${i + 1}: 에이전트가 승인받은 명령을 실행하는 곳` : `PowerShell ${i + 1}`) + (TM.busy?.includes(n) ? " · 프로그램 실행 중 ([터미널에서 실행]은 다른 터미널에서 실행됨)" : ""),
         },
-        h("button", { class: "term-tab-name", onclick: () => ptySwitch(n) }, n === TM.agentTab ? `${i + 1} · 에이전트` : `PowerShell ${i + 1}`),
+        h("button", { class: "term-tab-name", onclick: () => ptySwitch(n) }, TM.agentTabs?.includes(n) ? `${i + 1} · 에이전트` : `PowerShell ${i + 1}`),
         h("button", { class: "term-tab-x", title: "이 터미널 닫기 (실행 중인 프로그램도 꺼짐)", onclick: () => ptyClose(n) }, "×"),
       ),
     ),

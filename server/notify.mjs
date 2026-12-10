@@ -132,7 +132,7 @@ $x.LoadXml('<toast '+$go+'><visual><binding template="ToastGeneric"><text>'+$e::
   // (바로 승인했거나, 대기 중인 다음 메시지로 이어서 일하면 알리지 않습니다)
   onAgent(session, name, ev) {
     if (ev.kind !== "approval" && !(ev.kind === "done" && ev.result !== "stopped")) return;
-    const id = `${session.key}:${ev.kind}`;
+    const id = `${session.key}:${session.conv?.id}:${ev.kind}`; // 대화마다 따로
     if (ev.kind === "approval" && this.timers.has(id)) return;
     clearTimeout(this.timers.get(id));
     this.timers.set(
@@ -140,7 +140,7 @@ $x.LoadXml('<toast '+$go+'><visual><binding template="ToastGeneric"><text>'+$e::
       setTimeout(() => {
         this.timers.delete(id);
         const body = ev.kind === "approval" ? approvalText(session) : doneText(session);
-        if (body) this.notify({ title: name, body, dir: session.dir });
+        if (body) this.notify({ title: session.project?.chats.size > 1 ? `${name} · ${short(session.title?.() ?? "", 30)}` : name, body, dir: session.dir });
       }, ev.kind === "approval" ? 5000 : 2500),
     );
   }

@@ -4,7 +4,7 @@ const AG_FIRST = 20; // 처음에 보여 줄 대화 사건 수 (빨리 켜지게
 const AG_PAGE = 100; // 위로 올릴 때 더 불러오는 수
 const A = { attach: [], refs: [], conv: null, after: 0, engines: null, engine: store("makerhub.agent.engine") || "claude", running: false, items: new Map(), curText: null, timer: null, project: null };
 
-const TOOL_LABEL = { mcp__makerhub__terminal_run: "명령 실행", mcp__makerhub__terminal_read: "터미널 출력 보기", mcp__makerhub__terminal_wait: "승인·결과 기다림", mcp__makerhub__plugin_wait: "승인·결과 기다림", mcp__makerhub__plugin_call: "플러그인 실행", mcp__makerhub__plugin_list: "플러그인 목록 보기", Read: "읽음", Glob: "파일 찾기", Grep: "내용 찾기", LS: "목록", Edit: "고치기", Write: "쓰기", MultiEdit: "여러 곳 고치기", read: "읽음", glob: "파일 찾기", grep: "내용 찾기", ls: "목록" };
+const TOOL_LABEL = { mcp__makerhub__chat_list: "다른 대화 목록 보기", mcp__makerhub__chat_read: "다른 대화 읽기", mcp__makerhub__chat_send: "다른 대화에 보내기", mcp__makerhub__terminal_run: "명령 실행", mcp__makerhub__terminal_read: "터미널 출력 보기", mcp__makerhub__terminal_wait: "승인·결과 기다림", mcp__makerhub__plugin_wait: "승인·결과 기다림", mcp__makerhub__plugin_call: "플러그인 실행", mcp__makerhub__plugin_list: "플러그인 목록 보기", Read: "읽음", Glob: "파일 찾기", Grep: "내용 찾기", LS: "목록", Edit: "고치기", Write: "쓰기", MultiEdit: "여러 곳 고치기", read: "읽음", glob: "파일 찾기", grep: "내용 찾기", ls: "목록" };
 
 function agentOpen(open) {
   $(".wb").classList.toggle("agent-open", open);
@@ -264,8 +264,8 @@ function agentAppend(ev) {
     log.append(
       h(
         "div",
-        { class: "ag-msg user" },
-        h("div", { class: "ag-who" }, ev.engine === "cursor" ? "나 → Cursor" : "나 → Claude"),
+        { class: `ag-msg user${ev.from ? " from-chat" : ""}` },
+        h("div", { class: "ag-who" }, ev.from ? `↪ ${ev.from.projectName} · ${ev.from.title} 대화에서 온 메시지` : ev.engine === "cursor" ? "나 → Cursor" : "나 → Claude"),
         h("div", { class: "ag-p" }, ev.text),
         ev.refs?.length ? h("div", { class: "ag-thumbs" }, ev.refs.map((d) => h("span", { class: "ag-chip", title: d }, "📁 ", baseName(d)))) : null,
         ev.files?.length ? h("div", { class: "ag-thumbs" }, ev.files.map((f) => (f.image ? h("a", { href: attachUrl(f.name), target: "_blank", rel: "noopener" }, h("img", { src: attachUrl(f.name), alt: f.label, loading: "lazy" })) : h("span", { class: "ag-chip" }, "📄 ", f.label)))) : null,
@@ -498,7 +498,9 @@ async function agentPoll(fresh = false) {
       }
       if (!$("#ag-list").hidden) agentList();
     }
+    PJ.chat = A.conv;
     $("#ag-title").textContent = s.conv?.title ?? "";
+    renderOthers(s.others ?? []);
     if (JSON.stringify(s.refs ?? []) !== JSON.stringify(A.refs)) {
       A.refs = s.refs ?? [];
       renderRefs();
@@ -559,6 +561,32 @@ $("#ag-mode").addEventListener("change", async (e) => {
 });
 
 // 대기 중인 메시지: 지금 답이 끝나면 차례로 보냅니다. 보내기 전에는 [취소]할 수 있습니다.
+// 같은 프로젝트에서 일하는 중이거나 승인을 기다리는 다른 대화. 누르면 그 대화로 갑니다.
+function renderOthers(others) {
+  let box = $("#ag-others");
+  if (!box) {
+    box = h("div", { id: "ag-others", class: "ag-others" });
+    $("#ag-title").after(box);
+  }
+  const key = JSON.stringify(others);
+  if (box.dataset.key === key) return;
+  box.dataset.key = key;
+  box.hidden = !others.length;
+  box.replaceChildren(
+    h("span", { class: "ag-others-label" }, "다른 대화"),
+    ...others.map((c) =>
+      h(
+        "button",
+        { class: `ag-other ${c.pending ? "pending" : c.running ? "running" : "queued"}`, title: `${c.title}
+${c.pending ? "승인을 기다립니다" : c.running ? "일하는 중" : "자리가 나기를 기다리는 중"} · 누르면 이 대화로 갑니다`, onclick: () => post("/api/agent/switch", { id: c.id }).then(() => agentPoll(), alertErr) },
+        h("i", { class: "dot" }),
+        c.title,
+        c.pending ? ` · 승인 ${c.pending}` : "",
+      ),
+    ),
+  );
+}
+
 function renderQueue(queue = []) {
   const box = $("#ag-queue");
   if (!box) return;
@@ -572,7 +600,7 @@ function renderQueue(queue = []) {
         "div",
         { class: "ag-queue-item" },
         h("span", { class: "ag-queue-tag" }, i ? `대기 ${i + 1}` : "다음에 보냄"),
-        h("span", { class: "ag-queue-text", title: q.text }, q.text + (q.files ? ` (파일 ${q.files}개)` : "")),
+        h("span", { class: "ag-queue-text", title: q.text }, (q.from ? `↪ ${q.from.title}: ` : "") + q.text + (q.files ? ` (파일 ${q.files}개)` : "")),
         h("button", { class: "link", onclick: async () => renderQueue((await post("/api/agent/unqueue", { id: q.id }).catch(alertErr))?.queue ?? []) }, "취소"),
       ),
     ),
@@ -667,7 +695,8 @@ async function agentList() {
       h(
         "div",
         { class: `ag-conv${c.current ? " on" : ""}`, onclick: () => !c.current && act("/api/agent/switch", { id: c.id }).then(() => ($("#ag-list").hidden = true)) },
-        h("div", { class: "t" }, h("b", {}, c.title), h("small", {}, [agTime(c.updated), c.messages ? `메시지 ${c.messages}개` : "비어 있음", c.engine === "cursor" ? "Cursor" : c.engine === "claude" ? "Claude" : null].filter(Boolean).join(" · "))),
+        h("i", { class: `ag-conv-dot${c.pending ? " pending" : c.running ? " running" : c.queue ? " queued" : ""}`, title: c.pending ? "승인 기다리는 중" : c.running ? "일하는 중" : c.queue ? "보낼 메시지가 기다리는 중" : "" }),
+        h("div", { class: "t" }, h("b", {}, c.title), h("small", {}, [c.pending ? "승인 필요" : c.running ? "일하는 중" : null, agTime(c.updated), c.messages ? `메시지 ${c.messages}개` : "비어 있음", c.engine === "cursor" ? "Cursor" : c.engine === "claude" ? "Claude" : null].filter(Boolean).join(" · "))),
         c.empty
           ? null
           : h(
