@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>MakerHub</title>
   <link rel="stylesheet" href="vendor/xterm.css">
-  <link rel="stylesheet" href="app.css?v=49">
+  <link rel="stylesheet" href="app.css?v=50">
 </head>
 <body>
   <!-- 처음 화면: 프로젝트 목록 + 새 프로젝트 / 폴더 열기 -->
@@ -64,6 +64,9 @@
           </div>
           <div id="pv-stage" class="pv-stage">
             <iframe id="pv-frame" class="pv-frame" title="화면 보기" allow="fullscreen; gamepad; autoplay; clipboard-read; clipboard-write"></iframe>
+            <div class="pv-grip r" data-grip="r" title="끌어서 가로 크기 바꾸기"></div>
+            <div class="pv-grip b" data-grip="b" title="끌어서 세로 크기 바꾸기"></div>
+            <div class="pv-grip c" data-grip="c" title="끌어서 크기 바꾸기"></div>
           </div>
         </section>
         <section id="main-tools" class="main-panel" hidden>
@@ -128,7 +131,7 @@
   <script src="project.js?v=17"></script>
   <script src="agent.js?v=39"></script>
   <script src="terminal.js?v=13"></script>
-  <script src="preview.js?v=4"></script>
+  <script src="preview.js?v=5"></script>
   <script src="setup.js?v=13"></script>
   <script src="phone.js?v=3"></script>
   <script src="plugins.js?v=8"></script>

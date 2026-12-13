@@ -519,6 +519,12 @@ summary:hover { color: var(--ink); }
 .pv-stage { flex: 1; min-height: 0; position: relative; overflow: hidden; background: #111; }
 .pv-frame { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; background: #fff; }
 .pv-stage.fixed .pv-frame { inset: auto; left: 50%; top: 50%; transform-origin: center; box-shadow: 0 0 0 1px var(--line-2); }
+.pv-grip { position: absolute; z-index: 2; touch-action: none; }
+.pv-grip.r { width: 8px; cursor: ew-resize; }
+.pv-grip.b { height: 8px; cursor: ns-resize; }
+.pv-grip.c { width: 14px; height: 14px; cursor: nwse-resize; background: var(--accent); border-radius: 3px 0 3px 0; opacity: 0.7; }
+.pv-grip:hover, .pv-stage.dragging .pv-grip { background: var(--accent); opacity: 0.7; }
+.pv-stage.dragging .pv-frame { pointer-events: none; }
 .pv-size { height: 24px; font-size: 12px; background: var(--panel); color: var(--ink); border: 1px solid var(--line-2); border-radius: 4px; flex: none; }
 .pv-frame[hidden] { display: none; }
 a.local-link { color: var(--accent, #4a8cff); text-decoration: underline; cursor: pointer; }
