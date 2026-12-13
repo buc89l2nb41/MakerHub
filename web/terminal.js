@@ -264,6 +264,23 @@ function termDisconnect() {
   }
 }
 
+$("#term-close-idle").addEventListener("click", async () => {
+  if (TM.mode !== "pty") return;
+  try {
+    const r = await post("/api/pty/close-idle");
+    TM.tabs = r.tabs;
+    TM.busy = r.busy;
+    if (!TM.tabs.includes(TM.tab)) {
+      TM.tab = TM.tabs[0];
+      TM.conn = null;
+    }
+    drawTabs();
+    ptyConnect();
+    if (!r.closed) alertErr(new Error("닫을 쉬는 터미널이 없습니다. 남은 터미널은 첫 터미널이거나 프로그램이 실행 중입니다."));
+  } catch (e) {
+    alertErr(e);
+  }
+});
 $("#term-restart").addEventListener("click", async () => {
   if (TM.mode === "pty") {
     await post(`/api/pty/restart${tabQ()}`).catch(alertErr);

@@ -4,7 +4,7 @@ const AG_FIRST = 20; // 처음에 보여 줄 대화 사건 수 (빨리 켜지게
 const AG_PAGE = 100; // 위로 올릴 때 더 불러오는 수
 const A = { attach: [], refs: [], conv: null, after: 0, engines: null, engine: store("makerhub.agent.engine") || "claude", running: false, items: new Map(), curText: null, timer: null, project: null };
 
-const TOOL_LABEL = { mcp__makerhub__chat_list: "다른 대화 목록 보기", mcp__makerhub__chat_read: "다른 대화 읽기", mcp__makerhub__chat_send: "다른 대화에 보내기", mcp__makerhub__terminal_run: "명령 실행", mcp__makerhub__terminal_read: "터미널 출력 보기", mcp__makerhub__terminal_wait: "승인·결과 기다림", mcp__makerhub__plugin_wait: "승인·결과 기다림", mcp__makerhub__plugin_call: "플러그인 실행", mcp__makerhub__plugin_list: "플러그인 목록 보기", Read: "읽음", Glob: "파일 찾기", Grep: "내용 찾기", LS: "목록", Edit: "고치기", Write: "쓰기", MultiEdit: "여러 곳 고치기", read: "읽음", glob: "파일 찾기", grep: "내용 찾기", ls: "목록" };
+const TOOL_LABEL = { mcp__makerhub__chat_list: "다른 대화 목록 보기", mcp__makerhub__chat_read: "다른 대화 읽기", mcp__makerhub__chat_send: "다른 대화에 보내기", mcp__makerhub__terminal_run: "명령 실행", mcp__makerhub__terminal_read: "터미널 출력 보기", mcp__makerhub__terminal_close: "터미널 닫기", mcp__makerhub__terminal_wait: "승인·결과 기다림", mcp__makerhub__plugin_wait: "승인·결과 기다림", mcp__makerhub__plugin_call: "플러그인 실행", mcp__makerhub__plugin_list: "플러그인 목록 보기", Read: "읽음", Glob: "파일 찾기", Grep: "내용 찾기", LS: "목록", Edit: "고치기", Write: "쓰기", MultiEdit: "여러 곳 고치기", read: "읽음", glob: "파일 찾기", grep: "내용 찾기", ls: "목록" };
 
 function agentOpen(open) {
   $(".wb").classList.toggle("agent-open", open);
@@ -325,8 +325,8 @@ function agentAppend(ev) {
       else ptyTabs();
     }
   } else if (ev.kind === "term-end") {
-    const word = { ok: "명령 끝 · 성공", failed: "명령 끝 · 실패", running: "명령이 계속 실행 중" }[ev.state] ?? "명령 끝";
-    log.append(h("div", { class: `ag-note ag-term ${ev.state === "failed" ? "bad" : ""}` }, `${ev.label} · ${word}`, ...(ev.urls ?? []).flatMap((u) => [" ", ...localLinkNodes(u)]), " ", termOpenButton(ev.tab)));
+    const word = { ok: "명령 끝 · 성공", failed: "명령 끝 · 실패", running: "명령이 계속 실행 중", closed: "터미널 닫음" }[ev.state] ?? "명령 끝";
+    log.append(h("div", { class: `ag-note ag-term ${ev.state === "failed" ? "bad" : ""}` }, `${ev.label} · ${word}`, ...(ev.urls ?? []).flatMap((u) => [" ", ...localLinkNodes(u)]), ...(ev.state === "closed" ? [] : [" ", termOpenButton(ev.tab)])));
   } else if (ev.kind === "plugin-result") {
     log.append(pluginResult(ev));
   }

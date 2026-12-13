@@ -139,9 +139,16 @@ function ptySession(dir, tab = 1) {
 // ---------- 에이전트가 터미널에서 명령 실행 (사람이 명령마다 승인) ----------
 // 에이전트 명령은 사람 터미널을 건드리지 않게 "에이전트" 탭 하나에서 실행합니다. 화면에서 그대로 보이고,
 // 그 탭에서 사람이 직접 멈추거나(Ctrl+C) 칠 수도 있습니다. 앞 명령이 아직 돌고 있으면(서버 등) 새 탭을 엽니다.
-const agentTabs = new Map(); // "폴더|대화 번호" → { tab, busy } (대화마다 자기 터미널 탭)
+// 에이전트가 연 터미널 탭은 프로젝트마다 기억해 두고, 쉬는(프롬프트에서 기다리는) 탭은 어느 대화든 다시 씁니다.
+// 서버처럼 계속 도는 명령이 있는 탭만 새 탭을 열게 해서 탭이 쌓이지 않게 합니다. 사람이 연 탭은 쓰지 않습니다.
+const agentMadeTabs = new Map(); // 폴더 → Map(탭 번호 → { tab, busy, at })
+const agentMade = (key) => {
+  if (!agentMadeTabs.has(key)) agentMadeTabs.set(key, new Map());
+  return agentMadeTabs.get(key);
+};
+const agentTabs = new Map(); // "폴더|대화 번호" → 그 대화가 마지막으로 쓴 에이전트 탭 (terminal_read 기본값)
 const agentTabKey = (s) => `${path.resolve(s.dir)}|${s.conv.id}`;
-const agentTabsOf = (key) => [...agentTabs].filter(([k]) => k.startsWith(`${key}|`)).map(([, v]) => v);
+const agentTabsOf = (key) => [...agentMade(key).values()];
 const stripAnsi = (s) =>
   String(s)
     .replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, "")
@@ -170,19 +177,70 @@ function ptyBusyList(dir) {
 function agentTabLabel(key, n) {
   return `터미널 ${ptyTabList(key).indexOf(n) + 1}`;
 }
+// 닫힌 탭은 잊고, 사람이 Ctrl+C로 멈춰 프롬프트(PS ...>)로 돌아온 탭은 쉬는 것으로 고칩니다.
+function agentMadeRefresh(key) {
+  const tabs = ptyTabList(key);
+  const made = agentMade(key);
+  for (const [n, a] of made) {
+    if (!tabs.includes(n)) made.delete(n);
+    else if (a.busy && PROMPT_RE.test(stripAnsi(ptySessions.get(`${key}|${n}`)?.buffer.slice(-2000) ?? ""))) a.busy = false;
+  }
+  return made;
+}
 function agentTerminalTab(s) {
   const key = path.resolve(s.dir);
   const tabs = ptyTabList(key);
+  const made = agentMadeRefresh(key);
+  // 에이전트 탭이 쉬는지는 명령의 끝 표시로 압니다 (끝난 직후엔 프롬프트가 아직 안 찍혀 있을 수 있음).
+  const idle = (a) => a && made.get(a.tab) === a && !a.busy;
+  const claim = (a) => {
+    a.at = Date.now();
+    agentTabs.set(agentTabKey(s), a);
+    return a;
+  };
+  // 1) 이 대화가 쓰던 탭 2) 에이전트가 연 다른 쉬는 탭 (가장 오래 안 쓴 것부터)
   const cur = agentTabs.get(agentTabKey(s));
-  // 사람이 그 탭에서 Ctrl+C로 멈췄으면 끝 표시 없이 프롬프트(PS ...>)로 돌아와 있습니다. 그러면 다시 씁니다.
-  if (cur?.busy && /PS [A-Za-z]:[^>]*>\s*$/.test(stripAnsi(ptySessions.get(`${key}|${cur.tab}`)?.buffer.slice(-2000) ?? ""))) cur.busy = false;
-  if (cur && tabs.includes(cur.tab) && !cur.busy) return cur;
-  if (tabs.length >= MAX_PTY_TABS) throw new Error(`터미널이 이미 ${MAX_PTY_TABS}개라 새로 열 수 없습니다. 쓰지 않는 터미널을 닫아 달라고 사용자에게 부탁하세요.`);
+  if (idle(cur)) return claim(cur);
+  const free = [...made.values()].filter(idle).sort((a, b) => a.at - b.at)[0];
+  if (free) return claim(free);
+  if (tabs.length >= MAX_PTY_TABS)
+    throw new Error(`터미널이 이미 ${MAX_PTY_TABS}개이고 모두 무언가 실행 중이라 새로 열 수 없습니다. 에이전트가 켠 서버 중 이제 쓰지 않는 것이 있으면 terminal_close로 그 탭을 닫고 다시 실행하세요. 사람이 연 터미널은 사용자에게 닫아 달라고 부탁합니다.`);
   const n = Math.max(0, ...tabs) + 1;
   tabs.push(n);
-  const t = { tab: n, busy: false };
-  agentTabs.set(agentTabKey(s), t);
-  return t;
+  const a = { tab: n, busy: false, at: 0 };
+  made.set(n, a);
+  return claim(a);
+}
+// 터미널 탭 닫기 (그 안에서 돌던 프로그램도 꺼짐). 마지막 탭을 닫으면 새 터미널 하나를 남깁니다.
+function ptyTabClose(key, n) {
+  const tabs = ptyTabList(key);
+  const k = `${key}|${n}`;
+  ptySessions.get(k)?.kill();
+  ptySessions.delete(k);
+  const i = tabs.indexOf(n);
+  if (i >= 0) tabs.splice(i, 1);
+  agentMade(key).delete(n);
+  for (const [ck, a] of agentTabs) if (ck.startsWith(`${key}|`) && a.tab === n) agentTabs.delete(ck);
+  if (!tabs.length) tabs.push(Math.max(1, n + 1));
+  return tabs;
+}
+// 에이전트가 자기가 연 터미널 탭을 닫습니다 (켜 둔 서버를 끄고 정리할 때). 묻는 실행 방식이면 승인을 받습니다.
+async function agentTerminalClose(s, tab, onStart) {
+  const key = path.resolve(s.dir);
+  const made = agentMadeRefresh(key);
+  const n = Number(tab) || agentTabs.get(agentTabKey(s))?.tab;
+  if (!n || !ptyTabList(key).includes(n)) return { ran: false, text: "닫을 터미널이 없습니다. 이미 닫혔을 수 있습니다." };
+  if (!made.has(n)) return { ran: false, text: `${agentTabLabel(key, n)} 탭은 사람이 연 터미널이라 닫지 않습니다. 필요하면 사용자에게 닫아 달라고 부탁하세요.` };
+  const label = agentTabLabel(key, n);
+  const what = `[${label} 닫기] 그 안에서 도는 프로그램(서버 등)도 꺼집니다`;
+  if (s.mode === "ask") {
+    if (!(await s.requestApproval("terminal_run", { command: what, cwd: key }))) return { ran: false, text: "사용자가 거절해서 닫지 않았습니다." };
+  } else s.push({ kind: "auto", tool: "terminal_run", command: what });
+  onStart?.();
+  const running = ptyBusy(key, n);
+  ptyTabClose(key, n);
+  s.push({ kind: "term-end", tab: n, label, state: "closed", urls: [] });
+  return { ran: true, text: `${label} 탭을 닫았습니다${running ? " (그 안에서 돌던 프로그램도 꺼짐)" : ""}. 남은 터미널: ${ptyTabList(key).length}개.` };
 }
 async function agentTerminalRun(s, command, waitSec, onStart) {
   command = String(command ?? "").trim();
@@ -285,6 +343,7 @@ async function agentJobWait(id, kind) {
 }
 const agentCmdStart = (s, command, wait) => agentJobStart("terminal", (onStart) => agentTerminalRun(s, command, wait, onStart));
 const agentCmdWait = (id) => agentJobWait(id, "terminal");
+const agentCloseStart = (s, tab) => agentJobStart("terminal", (onStart) => agentTerminalClose(s, tab, onStart));
 // 플러그인 도구: approve면 먼저 승인 카드(무료는 "이 대화에서 계속 허락" 가능, 유료는 이 입력 그대로만).
 function agentPluginStart(s, b, approve) {
   return agentJobStart("plugin", async (onStart) => {
@@ -1124,14 +1183,15 @@ async function handler(req, res, remote = null) {
         return send(res, 200, { tab: n, tabs });
       }
       if (req.method === "POST" && url.pathname === "/api/pty/close") {
-        const n = Number(url.searchParams.get("tab")) || 0;
-        const k = `${path.resolve(cur)}|${n}`;
-        ptySessions.get(k)?.kill();
-        ptySessions.delete(k);
-        const i = tabs.indexOf(n);
-        if (i >= 0) tabs.splice(i, 1);
-        if (!tabs.length) tabs.push(Math.max(1, n + 1)); // 마지막 탭을 닫으면 새 터미널 하나를 남깁니다
-        return send(res, 200, { tabs });
+        return send(res, 200, { tabs: ptyTabClose(path.resolve(cur), Number(url.searchParams.get("tab")) || 0) });
+      }
+      // [쉬는 터미널 닫기]: 아무것도 실행하지 않는 탭을 닫습니다. 첫 탭과 프로그램이 도는 탭은 남깁니다.
+      if (req.method === "POST" && url.pathname === "/api/pty/close-idle") {
+        const key = path.resolve(cur);
+        agentMadeRefresh(key);
+        const closed = tabs.slice(1).filter((n) => !ptyBusy(key, n));
+        for (const n of closed) ptyTabClose(key, n);
+        return send(res, 200, { tabs: ptyTabList(key), closed: closed.length, busy: ptyBusyList(key) });
       }
       const t = ptySession(cur, url.searchParams.get("tab") ?? 1);
       if (req.method === "GET" && url.pathname === "/api/pty/stream") {
@@ -1213,7 +1273,7 @@ async function handler(req, res, remote = null) {
         if (req.method === "POST" && url.pathname === "/api/agent/plugin-wait") return send(res, 200, await agentJobWait((await body(req)).id, "plugin"));
       }
       // 에이전트(agent-mcp.mjs)가 부르는 터미널 명령 실행(사람 승인 뒤)과 출력 읽기
-      if (req.method === "POST" && ["/api/agent/terminal-run", "/api/agent/terminal-read", "/api/agent/terminal-wait"].includes(url.pathname)) {
+      if (req.method === "POST" && ["/api/agent/terminal-run", "/api/agent/terminal-read", "/api/agent/terminal-wait", "/api/agent/terminal-close"].includes(url.pathname)) {
         if (!agentByToken(req)) return send(res, 403, { error: "토큰이 맞지 않습니다." });
         const s = agentByToken(req);
         if (!s?.child) return send(res, 409, { error: "답하는 중인 에이전트가 없습니다." });
@@ -1221,6 +1281,7 @@ async function handler(req, res, remote = null) {
         const b = await body(req, 100000);
         if (url.pathname === "/api/agent/terminal-read") return send(res, 200, agentTerminalRead(s, b.tab));
         if (url.pathname === "/api/agent/terminal-wait") return send(res, 200, await agentCmdWait(b.id));
+        if (url.pathname === "/api/agent/terminal-close") return send(res, 200, await agentCloseStart(s, b.tab));
         return send(res, 200, await agentCmdStart(s, b.command, b.wait));
       }
       // 에이전트끼리: 다른 대화 목록·읽기·보내기 (같은 프로젝트와 MakerHub에 열린 다른 프로젝트)

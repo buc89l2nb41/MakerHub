@@ -45,7 +45,7 @@ const ALLOW = [
   ["GET", /^\/api\/notify\/info$/], // 알림 받기
   ["POST", /^\/api\/notify\/(subscribe|unsubscribe|test)$/],
   ["GET", /^\/api\/pty\/(info|tabs|stream)$/], // 터미널 보기
-  ["POST", /^\/api\/pty\/(new|close|input|resize|restart|run)$/], // 터미널 치기
+  ["POST", /^\/api\/pty\/(new|close|close-idle|input|resize|restart|run)$/], // 터미널 치기
 ];
 
 const plainIp = (a) => String(a ?? "").replace(/^::ffff:/, "");

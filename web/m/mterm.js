@@ -106,6 +106,29 @@ async function renderTerm() {
             : null,
         ),
       ),
+      MT.tabs.length > 1
+        ? h(
+            "button",
+            {
+              class: "mt-add",
+              title: "쉬는 터미널 닫기 (첫 터미널과 프로그램이 도는 터미널은 남김)",
+              onclick: async () => {
+                if (!confirm("아무것도 실행하지 않는 터미널을 모두 닫을까요? 첫 터미널과 서버 등이 도는 터미널은 남깁니다.")) return;
+                try {
+                  const r = await post("/api/pty/close-idle");
+                  MT.tabs = r.tabs;
+                  MT.busy = r.busy;
+                  if (!MT.tabs.includes(MT.tab)) MT.tab = MT.tabs[0];
+                  renderTerm();
+                  if (!r.closed) alert("닫을 쉬는 터미널이 없습니다.");
+                } catch (e) {
+                  handleErr(e);
+                }
+              },
+            },
+            "정리",
+          )
+        : null,
       MT.tabs.length < MT.max
         ? h(
             "button",

@@ -73,6 +73,11 @@ const TOOLS = [
     inputSchema: { type: "object", properties: { tab: { type: "number", description: "터미널 탭 번호 (비우면 에이전트 탭)" } } },
   },
   {
+    name: "terminal_close",
+    description: "에이전트가 terminal_run으로 연 터미널 탭을 닫습니다. 그 안에서 도는 프로그램(서버 등)도 꺼집니다. 켜 둔 서버를 다시 켜기 전이나, 다 쓴 서버를 정리할 때 씁니다. tab을 비우면 이 대화가 마지막으로 쓴 탭입니다. 사람이 연 터미널은 닫지 않습니다. 묻는 실행 방식이면 사용자가 승인해야 닫히고, '기다리는 중 (작업 번호)'가 오면 terminal_wait로 기다립니다.",
+    inputSchema: { type: "object", properties: { tab: { type: "number", description: "닫을 터미널 탭 번호 (terminal_run 결과의 tab. 비우면 이 대화가 마지막으로 쓴 탭)" } } },
+  },
+  {
     name: "chat_list",
     description: "MakerHub의 다른 대화 목록을 봅니다: 이 프로젝트와 MakerHub에 열려 있는 다른 프로젝트의 대화 번호, 프로젝트, 제목, 상태(일하는 중/쉬는 중). me는 이 대화입니다. 승인 없이 됩니다.",
     inputSchema: { type: "object", properties: {} },
@@ -182,6 +187,7 @@ async function handle(msg) {
     if (params?.name === "plugin_wait")
       return reply(id, await hub("/api/agent/plugin-wait", { id: params.arguments?.id }, 5 * 60 * 1000).then(pluginReply, (e) => ({ content: [{ type: "text", text: `기다리지 못했습니다: ${e.message}` }], isError: true })));
     if (params?.name === "terminal_wait") return reply(id, await terminal("/api/agent/terminal-wait", { id: params.arguments?.id }, 5 * 60 * 1000));
+    if (params?.name === "terminal_close") return reply(id, await terminal("/api/agent/terminal-close", { tab: params.arguments?.tab }, 5 * 60 * 1000));
     if (params?.name === "terminal_read") return reply(id, await terminal("/api/agent/terminal-read", { tab: params.arguments?.tab }, 30000));
     if (["chat_list", "chat_read", "chat_send"].includes(params?.name))
       return reply(
