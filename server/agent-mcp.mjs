@@ -78,6 +78,21 @@ const TOOLS = [
     inputSchema: { type: "object", properties: { tab: { type: "number", description: "닫을 터미널 탭 번호 (terminal_run 결과의 tab. 비우면 이 대화가 마지막으로 쓴 탭)" } } },
   },
   {
+    name: "chat_new",
+    description: "새 대화를 열고 할 일을 보냅니다. 그 대화의 에이전트가 따로 일하고(예: 그림·효과음 만들기), 끝나면 결과를 chat_send로 이 대화에 알려 줍니다. 사람이 보는 대화는 바뀌지 않고, 새 대화는 MakerHub의 '다른 대화' 줄과 대화 목록에 보입니다. 사람이 한 번 말한 뒤 3개까지 열 수 있습니다. 승인 없이 되고, 새 대화가 하는 파일·명령·플러그인은 그 프로젝트의 실행 방식대로 승인을 받습니다.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        text: { type: "string", description: "새 대화에 맡길 일 (그 대화의 첫 메시지). 필요한 맥락과 결과를 돌려줄 방법을 적습니다." },
+        title: { type: "string", description: "대화 이름 (비우면 첫 메시지에서 붙음)" },
+        engine: { type: "string", enum: ["claude", "cursor"], description: "엔진 (비우면 이 대화와 같음)" },
+        model: { type: "string", description: "모델 (비우면 마지막으로 고른 기본 모델. Claude는 fable·opus·sonnet·haiku, Cursor는 그 계정의 모델 이름)" },
+        project: { type: "string", description: "MakerHub에 열려 있는 다른 프로젝트 이름 (비우면 이 프로젝트)" },
+      },
+      required: ["text"],
+    },
+  },
+  {
     name: "chat_list",
     description: "MakerHub의 다른 대화 목록을 봅니다: 이 프로젝트와 MakerHub에 열려 있는 다른 프로젝트의 대화 번호, 프로젝트, 제목, 상태(일하는 중/쉬는 중). me는 이 대화입니다. 승인 없이 됩니다.",
     inputSchema: { type: "object", properties: {} },
@@ -189,7 +204,7 @@ async function handle(msg) {
     if (params?.name === "terminal_wait") return reply(id, await terminal("/api/agent/terminal-wait", { id: params.arguments?.id }, 5 * 60 * 1000));
     if (params?.name === "terminal_close") return reply(id, await terminal("/api/agent/terminal-close", { tab: params.arguments?.tab }, 5 * 60 * 1000));
     if (params?.name === "terminal_read") return reply(id, await terminal("/api/agent/terminal-read", { tab: params.arguments?.tab }, 30000));
-    if (["chat_list", "chat_read", "chat_send"].includes(params?.name))
+    if (["chat_list", "chat_read", "chat_send", "chat_new"].includes(params?.name))
       return reply(
         id,
         await hub(`/api/agent/${params.name.replace("_", "-")}`, params.arguments ?? {}, 30000).then(

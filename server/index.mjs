@@ -13,7 +13,7 @@ import os from "node:os";
 import { newSecret } from "./approval.mjs";
 import { JobRunner } from "./jobs.mjs";
 import { pickFolder } from "./pickfolder.mjs";
-import { ProjectAgent, engineStatus, engineStatusNow, openLoginWindow, logoutEngine, CLAUDE_MODELS, cursorModels, validModel, setCursorKeySource, resetEngineCache } from "./agent.mjs";
+import { ProjectAgent, MAX_AGENT_NEW_CHATS, engineStatus, engineStatusNow, openLoginWindow, logoutEngine, CLAUDE_MODELS, cursorModels, validModel, setCursorKeySource, resetEngineCache } from "./agent.mjs";
 import { TerminalSession } from "./terminal.mjs";
 import { PtySession, ptyAvailable, ptyLoadError } from "./pty.mjs";
 import { tailscaleStatus, tailscaleLogin, openPage, loadCatalog } from "./setup.mjs";
@@ -416,6 +416,34 @@ function chatDirectory(from) {
   }
   return out;
 }
+// 에이전트가 새 대화를 열어 일을 맡깁니다 (chat_new). 사람이 보는 대화는 그대로 두고, 새 대화는 "다른 대화" 줄과 목록에 보입니다.
+async function agentChatNew(s, b) {
+  if ((s.agentNewChats ?? 0) >= MAX_AGENT_NEW_CHATS)
+    throw new Error(`사람이 말하지 않는 사이에 이 대화에서 새 대화를 이미 ${MAX_AGENT_NEW_CHATS}개 열었습니다. 더 열지 않습니다. 이미 연 대화에 chat_send로 보내거나 사용자에게 알려 주세요.`);
+  const text = String(b.text ?? "").trim();
+  if (!text) throw new Error("새 대화에 보낼 할 일(text)이 비어 있습니다.");
+  let dir = s.dir;
+  if (b.project) {
+    const want = String(b.project).trim();
+    dir = projects.open.find((d) => path.resolve(d).toLowerCase() === path.resolve(want).toLowerCase() || projectName(d).toLowerCase() === want.toLowerCase());
+    if (!dir) throw new Error(`MakerHub에 열려 있는 프로젝트 중 "${want}"를 찾지 못했습니다. chat_list의 project 이름을 쓰거나 비워 두면 이 프로젝트에 엽니다.`);
+  }
+  const engine = b.engine ? String(b.engine).toLowerCase() : s.engine;
+  if (engine !== "claude" && engine !== "cursor") throw new Error('engine은 "claude"나 "cursor"입니다.');
+  const st = (await engineStatusNow())[engine];
+  if (!st?.available || !st.loggedIn) throw new Error(`${st?.name ?? engine}을(를) 지금 쓸 수 없습니다 (없거나 로그인 필요). 다른 엔진을 고르거나 비워 두세요.`);
+  const model = b.model == null ? null : String(b.model).trim();
+  if (model != null && !validModel(model)) throw new Error("모델 이름이 이상합니다.");
+  const t = agentProject(dir).createChat();
+  t.engine = engine;
+  if (b.title) t.conv.title = String(b.title).trim().slice(0, 60) || null;
+  if (model != null) t.models[engine] = model;
+  t.receive({ chat: s.conv.id, title: s.title(), projectName: projectName(s.dir), dir: s.dir, created: true }, text);
+  s.agentNewChats = (s.agentNewChats ?? 0) + 1;
+  const name = t.conv.title || (text.split(/\r?\n/).find((l) => l.trim()) ?? "").trim().slice(0, 40);
+  return `새 대화를 열었습니다: ${projectName(dir)} · "${name}" (대화 번호 ${t.conv.id}, ${st.name}, 모델 ${t.modelFor(engine) || "기본"}). 그 대화의 에이전트가 일을 시작했고(동시에 도는 대화가 많으면 자리가 날 때까지 기다림), 끝나면 결과가 이 대화로 메시지가 되어 옵니다. 더 보낼 말은 chat_send로 그 대화 번호에 보냅니다.`;
+}
+
 function findChat(id) {
   id = String(id ?? "").trim();
   for (const dir of projects.open) {
@@ -1285,11 +1313,12 @@ async function handler(req, res, remote = null) {
         return send(res, 200, await agentCmdStart(s, b.command, b.wait));
       }
       // 에이전트끼리: 다른 대화 목록·읽기·보내기 (같은 프로젝트와 MakerHub에 열린 다른 프로젝트)
-      if (req.method === "POST" && ["/api/agent/chat-list", "/api/agent/chat-read", "/api/agent/chat-send"].includes(url.pathname)) {
+      if (req.method === "POST" && ["/api/agent/chat-list", "/api/agent/chat-read", "/api/agent/chat-send", "/api/agent/chat-new"].includes(url.pathname)) {
         const s = agentByToken(req);
         if (!s) return send(res, 403, { error: "토큰이 맞지 않습니다." });
         const b = await body(req, 100000);
         try {
+          if (url.pathname === "/api/agent/chat-new") return send(res, 200, { text: await agentChatNew(s, b) });
           if (url.pathname === "/api/agent/chat-list") return send(res, 200, { text: JSON.stringify({ me: s.conv.id, chats: chatDirectory(s) }, null, 1) });
           const t = findChat(b.chat);
           if (url.pathname === "/api/agent/chat-read") return send(res, 200, { text: `${projectName(t.dir)} · "${t.title()}" (대화 번호 ${t.conv.id}, ${t.child ? "일하는 중" : "쉬는 중"})\n\n${t.transcript(Math.max(1000, Math.min(20000, Number(b.chars) || 6000)))}` });

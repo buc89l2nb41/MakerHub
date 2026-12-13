@@ -4,7 +4,7 @@ const AG_FIRST = 20; // 처음에 보여 줄 대화 사건 수 (빨리 켜지게
 const AG_PAGE = 100; // 위로 올릴 때 더 불러오는 수
 const A = { attach: [], refs: [], conv: null, after: 0, engines: null, engine: store("makerhub.agent.engine") || "claude", running: false, items: new Map(), curText: null, timer: null, project: null };
 
-const TOOL_LABEL = { mcp__makerhub__chat_list: "다른 대화 목록 보기", mcp__makerhub__chat_read: "다른 대화 읽기", mcp__makerhub__chat_send: "다른 대화에 보내기", mcp__makerhub__terminal_run: "명령 실행", mcp__makerhub__terminal_read: "터미널 출력 보기", mcp__makerhub__terminal_close: "터미널 닫기", mcp__makerhub__terminal_wait: "승인·결과 기다림", mcp__makerhub__plugin_wait: "승인·결과 기다림", mcp__makerhub__plugin_call: "플러그인 실행", mcp__makerhub__plugin_list: "플러그인 목록 보기", Read: "읽음", Glob: "파일 찾기", Grep: "내용 찾기", LS: "목록", Edit: "고치기", Write: "쓰기", MultiEdit: "여러 곳 고치기", read: "읽음", glob: "파일 찾기", grep: "내용 찾기", ls: "목록" };
+const TOOL_LABEL = { mcp__makerhub__chat_list: "다른 대화 목록 보기", mcp__makerhub__chat_read: "다른 대화 읽기", mcp__makerhub__chat_send: "다른 대화에 보내기", mcp__makerhub__chat_new: "새 대화 열기", mcp__makerhub__terminal_run: "명령 실행", mcp__makerhub__terminal_read: "터미널 출력 보기", mcp__makerhub__terminal_close: "터미널 닫기", mcp__makerhub__terminal_wait: "승인·결과 기다림", mcp__makerhub__plugin_wait: "승인·결과 기다림", mcp__makerhub__plugin_call: "플러그인 실행", mcp__makerhub__plugin_list: "플러그인 목록 보기", Read: "읽음", Glob: "파일 찾기", Grep: "내용 찾기", LS: "목록", Edit: "고치기", Write: "쓰기", MultiEdit: "여러 곳 고치기", read: "읽음", glob: "파일 찾기", grep: "내용 찾기", ls: "목록" };
 
 function agentOpen(open) {
   $(".wb").classList.toggle("agent-open", open);
@@ -265,7 +265,7 @@ function agentAppend(ev) {
       h(
         "div",
         { class: `ag-msg user${ev.from ? " from-chat" : ""}` },
-        h("div", { class: "ag-who" }, ev.from ? `↪ ${ev.from.projectName} · ${ev.from.title} 대화에서 온 메시지` : ev.engine === "cursor" ? "나 → Cursor" : "나 → Claude"),
+        h("div", { class: "ag-who" }, ev.from ? `↪ ${ev.from.projectName} · ${ev.from.title} ${ev.from.created ? "대화가 이 일을 맡기려고 연 새 대화" : "대화에서 온 메시지"}` : ev.engine === "cursor" ? "나 → Cursor" : "나 → Claude"),
         h("div", { class: "ag-p" }, ev.text),
         ev.refs?.length ? h("div", { class: "ag-thumbs" }, ev.refs.map((d) => h("span", { class: "ag-chip", title: d }, "📁 ", baseName(d)))) : null,
         ev.files?.length ? h("div", { class: "ag-thumbs" }, ev.files.map((f) => (f.image ? h("a", { href: attachUrl(f.name), target: "_blank", rel: "noopener" }, h("img", { src: attachUrl(f.name), alt: f.label, loading: "lazy" })) : h("span", { class: "ag-chip" }, "📄 ", f.label)))) : null,

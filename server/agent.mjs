@@ -130,7 +130,7 @@ const SYSTEM_PROMPT = [
   "명령은 mcp__makerhub__terminal_run으로 실행합니다(이 PC는 Windows PowerShell, 프로젝트 폴더에서 시작). 부를 때마다 사용자가 승인 카드로 허락하고, 실행은 MakerHub의 에이전트 터미널 탭에서 사용자 화면에 보입니다. 결과(출력, 성공/실패)를 보고 이어서 일합니다. 사용자가 아직 승인하지 않았으면 '기다리는 중 (작업 번호)'가 돌아오니, 그때는 답을 끝내지 말고 mcp__makerhub__terminal_wait에 그 번호를 넣어 결과가 나올 때까지 되풀이해 부릅니다. 서버를 켜는 명령은 wait를 10~20초로 짧게 주고, 계속 도는 서버의 출력은 mcp__makerhub__terminal_read로 봅니다. 앞 명령이 계속 돌고 있으면 새 터미널 탭이 열리므로, 서버를 다시 켤 때는 먼저 mcp__makerhub__terminal_close로 예전 서버 탭을 닫고, 다 쓴 서버도 닫아 탭이 쌓이지 않게 합니다. 이 PC는 PowerShell 스크립트 실행이 막혀 있을 수 있으니 npm·npx·yarn은 npm.cmd·npx.cmd·yarn.cmd로 부릅니다. 사용자가 직접 쳐야 하는 명령(로그인 등)은 ```powershell 코드 블록으로 제안합니다. Bash 도구와 인터넷 접근은 쓸 수 없습니다.",
   "제작 도구(플러그인)는 mcp__makerhub__plugin_list로 보고 mcp__makerhub__plugin_call로 씁니다. 부를 때마다 사람이 승인 카드로 허락합니다. 유료 도구는 부르기 전에 예상 비용과 입력을 말로 먼저 알리고, 승인한 입력 그대로만 실행됩니다. 결과 파일 경로는 Read로 열 수 있고, 작은 그림은 결과에 같이 옵니다. 실행이 길면 '기다리는 중 (작업 번호)'가 돌아오니, 답을 끝내지 말고 mcp__makerhub__plugin_wait에 그 번호를 넣어 결과가 나올 때까지 되풀이해 부릅니다.",
   "웹 화면(개발 서버)을 켜거나 찾으면 답에 http://localhost:포트 주소를 적습니다. 사용자는 PC에서도 휴대폰에서도 그 주소를 눌러 MakerHub 안에서 바로 봅니다. 휴대폰에서 보게 하려고 서버를 끄고 다시 켜거나 --host로 열지 않습니다.",
-  "MakerHub에는 대화가 여러 개 있고 동시에 일할 수 있습니다. 다른 대화(같은 프로젝트나 MakerHub에 열려 있는 다른 프로젝트)와 일을 나누거나 물어볼 때는 mcp__makerhub__chat_list로 대화 목록을 보고, mcp__makerhub__chat_read로 그 대화의 최근 내용을 읽고, mcp__makerhub__chat_send로 메시지를 보냅니다. 보낸 메시지는 그 대화의 에이전트가 받아 일하고, 답은 나중에 이 대화로 메시지가 되어 옵니다(기다리지 않고 답을 끝내도 됩니다). 사용자가 시키거나 꼭 필요할 때만 보냅니다.",
+  "MakerHub에는 대화가 여러 개 있고 동시에 일할 수 있습니다. 다른 대화(같은 프로젝트나 MakerHub에 열려 있는 다른 프로젝트)와 일을 나누거나 물어볼 때는 mcp__makerhub__chat_list로 대화 목록을 보고, mcp__makerhub__chat_read로 그 대화의 최근 내용을 읽고, mcp__makerhub__chat_send로 메시지를 보냅니다. 일을 따로 맡길 새 대화가 필요하면 chat_new로 새 대화를 열고 할 일을 보냅니다(이름·엔진·모델을 정할 수 있음). 보낸 메시지는 그 대화의 에이전트가 받아 일하고, 답은 나중에 이 대화로 메시지가 되어 옵니다(기다리지 않고 답을 끝내도 됩니다). 사용자가 시키거나 꼭 필요할 때만 보냅니다.",
   "숫자는 파일에서 실제로 확인한 것만 말하고, 모르면 모른다고 합니다. 과장하지 않습니다.",
 ].join("\n");
 
@@ -193,11 +193,11 @@ const CURSOR_RULES = {
     "제작 도구(플러그인)는 MCP 서버 makerhub의 plugin_list로 보고 plugin_call로 씁니다. plugin_call은 부를 때마다 사용자가 화면의 승인 카드로 허락해야 실행되고, 거절되면 실패로 돌아옵니다. 유료 도구는 부르기 전에 예상 비용과 입력을 말로 먼저 알리고, 승인한 입력 그대로만 실행됩니다. 승인이나 실행이 길면 '기다리는 중 (작업 번호)'가 돌아오니, 답을 끝내지 말고 plugin_wait에 그 번호를 넣어 결과가 나올 때까지 되풀이해 부릅니다.",
     "plugin_call 결과에는 상태, 메시지, 결과 파일의 전체 경로, 작은 그림이 옵니다. 결과 파일 경로를 답에 적어 사용자가 알 수 있게 합니다. 결과 파일은 플러그인 결과 폴더에 있고 읽을 수 있습니다.",
     "웹 화면(개발 서버)을 켜거나 찾으면 답에 http://localhost:포트 주소를 적습니다. 사용자는 PC에서도 휴대폰에서도 그 주소를 눌러 MakerHub 안에서 바로 봅니다. 휴대폰에서 보게 하려고 서버를 끄고 다시 켜거나 --host로 열지 않습니다.",
-    "MakerHub에는 대화가 여러 개 있고 동시에 일할 수 있습니다. 다른 대화(같은 프로젝트나 MakerHub에 열려 있는 다른 프로젝트)와 일을 나누거나 물어볼 때는 MCP 서버 makerhub의 chat_list로 대화 목록을 보고, chat_read로 그 대화의 최근 내용을 읽고, chat_send로 메시지를 보냅니다. 보낸 메시지는 그 대화의 에이전트가 받아 일하고, 답은 나중에 이 대화로 메시지가 되어 옵니다(기다리지 않고 답을 끝내도 됩니다). 사용자가 시키거나 꼭 필요할 때만 보냅니다.",
+    "MakerHub에는 대화가 여러 개 있고 동시에 일할 수 있습니다. 다른 대화(같은 프로젝트나 MakerHub에 열려 있는 다른 프로젝트)와 일을 나누거나 물어볼 때는 MCP 서버 makerhub의 chat_list로 대화 목록을 보고, chat_read로 그 대화의 최근 내용을 읽고, chat_send로 메시지를 보냅니다. 일을 따로 맡길 새 대화가 필요하면 chat_new로 새 대화를 열고 할 일을 보냅니다(이름·엔진·모델을 정할 수 있음). 보낸 메시지는 그 대화의 에이전트가 받아 일하고, 답은 나중에 이 대화로 메시지가 되어 옵니다(기다리지 않고 답을 끝내도 됩니다). 사용자가 시키거나 꼭 필요할 때만 보냅니다.",
     "숫자는 파일에서 실제로 확인한 것만 말합니다.",
     "",
   ].join("\n"),
-  ".cursor/cli.json": JSON.stringify({ permissions: { allow: ["Mcp(makerhub:plugin_list)", "Mcp(makerhub:plugin_call)", "Mcp(makerhub:plugin_wait)", "Mcp(makerhub:terminal_run)", "Mcp(makerhub:terminal_wait)", "Mcp(makerhub:terminal_read)", "Mcp(makerhub:terminal_close)", "Mcp(makerhub:chat_list)", "Mcp(makerhub:chat_read)", "Mcp(makerhub:chat_send)"], deny: ["Shell(*)"] } }, null, 2) + "\n",
+  ".cursor/cli.json": JSON.stringify({ permissions: { allow: ["Mcp(makerhub:plugin_list)", "Mcp(makerhub:plugin_call)", "Mcp(makerhub:plugin_wait)", "Mcp(makerhub:terminal_run)", "Mcp(makerhub:terminal_wait)", "Mcp(makerhub:terminal_read)", "Mcp(makerhub:terminal_close)", "Mcp(makerhub:chat_list)", "Mcp(makerhub:chat_read)", "Mcp(makerhub:chat_send)", "Mcp(makerhub:chat_new)"], deny: ["Shell(*)"] } }, null, 2) + "\n",
 };
 
 const ATTACH_MAX = 20 * 1024 * 1024;
@@ -210,6 +210,7 @@ const SEEN_IMAGE_MAX = 10 * 1024 * 1024;
 export const MAX_RUNNING = 3;
 // 사람이 말하지 않는 사이에 다른 대화(에이전트)에게서 받을 수 있는 메시지 수 (서로 끝없이 주고받지 않게)
 const MAX_AGENT_MESSAGES = 10;
+export const MAX_AGENT_NEW_CHATS = 3; // 사람이 한 번 말한 뒤 에이전트가 chat_new로 여는 대화 수
 const CONV_RE = /^[0-9a-z-]{6,40}$/;
 
 export class ProjectAgent {
@@ -286,6 +287,13 @@ export class ProjectAgent {
   }
 
   // 새 대화. 지금 보는 대화가 아직 빈 대화면 그대로 씁니다. 다른 대화가 일하는 중이어도 됩니다.
+  // 에이전트가 chat_new로 여는 새 대화. 사람이 보는 대화(current)는 바꾸지 않습니다.
+  createChat() {
+    const s = new AgentSession(this, this.makeHub(), null);
+    this.chats.set(s.conv.id, s);
+    return s;
+  }
+
   newChat() {
     const cur = this.current && this.chats.get(this.current);
     if (cur && !cur.events.some((e) => e.kind === "user") && !cur.busy()) return cur;
@@ -979,13 +987,13 @@ export class AgentSession {
     this.engine = engine;
     // 그림·참고 폴더는 이 메시지 하나에만 붙습니다. 다음 메시지에는 다시 붙여야 합니다.
     this.refs = [];
-    if (!from) this.agentMessages = 0; // 사람이 말하면 에이전트끼리 주고받은 수를 다시 셉니다
+    if (!from) this.agentMessages = this.agentNewChats = 0; // 사람이 말하면 에이전트끼리 주고받은 수와 새로 연 대화 수를 다시 셉니다
     // 처음 보낼 때 그때의 기본 모델을 이 대화에 고정합니다 (다른 대화에서 모델을 바꿔도 이 대화는 그대로).
     if (this.models?.[engine] == null) (this.models ??= {})[engine] = this.hub.model?.(engine) || "";
     this.push({ kind: "user", engine, model: this.modelFor(engine), text, refs, ...(from ? { from } : {}), files: files.map((f) => ({ name: f.name, label: f.name.replace(/^[a-z0-9]+-[0-9a-f]{6}-/, ""), image: IMAGE_EXT.has(path.extname(f.name).toLowerCase()) })) });
     this.save(); // 보낸 메시지는 바로 저장합니다
     let sendText = from
-      ? `[MakerHub: 다른 대화에서 온 메시지]\n보낸 곳: ${from.projectName} · "${from.title}" (대화 번호 ${from.chat})\n사용자가 직접 쓴 메시지가 아니라 다른 대화의 에이전트가 보낸 메시지입니다. 답이나 결과를 돌려줘야 하면 mcp__makerhub__chat_send에 그 대화 번호를 넣어 보냅니다. 필요 없으면 보내지 않습니다.\n\n${text}`
+      ? `[MakerHub: 다른 대화에서 온 메시지]\n보낸 곳: ${from.projectName} · "${from.title}" (대화 번호 ${from.chat})\n${from.created ? "이 대화는 그 대화의 에이전트가 이 일을 맡기려고 새로 연 대화입니다. 일을 마치면 결과(만든 파일 경로 등)를 chat_send로 그 대화에 알려 줍니다.\n" : ""}사용자가 직접 쓴 메시지가 아니라 다른 대화의 에이전트가 보낸 메시지입니다. 답이나 결과를 돌려줘야 하면 mcp__makerhub__chat_send에 그 대화 번호를 넣어 보냅니다. 필요 없으면 보내지 않습니다.\n\n${text}`
       : text;
     const notes = [];
     if (files.length) notes.push("사용자가 붙인 파일 (Read로 열어 보세요. 그림도 열 수 있습니다):", ...files.map((f) => `- ${f.abs}`));
@@ -1112,7 +1120,7 @@ export class AgentSession {
       "--include-partial-messages",
       "--permission-mode", "default",
       // terminal_run은 허브가 실행 직전에 승인 카드를 띄우므로 여기서는 묻지 않게 둡니다 (두 번 묻지 않게).
-      "--allowedTools", "Read,Glob,Grep,LS,mcp__makerhub__plugin_list,mcp__makerhub__plugin_wait,mcp__makerhub__terminal_run,mcp__makerhub__terminal_wait,mcp__makerhub__terminal_read,mcp__makerhub__terminal_close,mcp__makerhub__chat_list,mcp__makerhub__chat_read,mcp__makerhub__chat_send",
+      "--allowedTools", "Read,Glob,Grep,LS,mcp__makerhub__plugin_list,mcp__makerhub__plugin_wait,mcp__makerhub__terminal_run,mcp__makerhub__terminal_wait,mcp__makerhub__terminal_read,mcp__makerhub__terminal_close,mcp__makerhub__chat_list,mcp__makerhub__chat_read,mcp__makerhub__chat_send,mcp__makerhub__chat_new",
       "--disallowedTools", "Bash,BashOutput,KillShell,WebFetch,WebSearch,Task,NotebookEdit,AskUserQuestion",
       "--permission-prompt-tool", "mcp__makerhub__approve",
       "--mcp-config", mcpConfig,
@@ -1225,7 +1233,7 @@ export class AgentSession {
       const isMcp = /^mcp/i.test(key);
       const detail = isMcp ? [args.toolName ?? args.name ?? "", inner.plugin, inner.tool].filter(Boolean).join(" · ") : args.path ?? args.pattern ?? args.globPattern ?? args.query ?? "";
       const termTool = isMcp && String(args.toolName ?? args.name ?? "").match(/terminal_(run|read|wait|close)/);
-      const chatTool = isMcp && String(args.toolName ?? args.name ?? "").match(/chat_(list|read|send)/);
+      const chatTool = isMcp && String(args.toolName ?? args.name ?? "").match(/chat_(list|read|send|new)/);
       if (chatTool) {
         this.push({ kind: "tool", name: `mcp__makerhub__chat_${chatTool[1]}`, detail: "" });
         return;

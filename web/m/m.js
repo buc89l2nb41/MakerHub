@@ -537,7 +537,7 @@ async function openProjectPath(rel) {
   showTab("files");
 }
 
-const STEP_LABEL = { mcp__makerhub__chat_list: "다른 대화 목록 보기", mcp__makerhub__chat_read: "다른 대화 읽기", mcp__makerhub__chat_send: "다른 대화에 보내기", mcp__makerhub__terminal_run: "명령 실행", mcp__makerhub__terminal_read: "터미널 출력 보기", mcp__makerhub__terminal_close: "터미널 닫기", mcp__makerhub__terminal_wait: "승인·결과 기다림", mcp__makerhub__plugin_wait: "승인·결과 기다림", mcp__makerhub__plugin_call: "플러그인 실행", mcp__makerhub__plugin_list: "플러그인 목록", Read: "읽음", read: "읽음", Glob: "파일 찾기", glob: "파일 찾기", Grep: "내용 찾기", grep: "내용 찾기", LS: "목록", ls: "목록", Edit: "고치기", MultiEdit: "여러 곳 고치기", Write: "쓰기" };
+const STEP_LABEL = { mcp__makerhub__chat_list: "다른 대화 목록 보기", mcp__makerhub__chat_read: "다른 대화 읽기", mcp__makerhub__chat_send: "다른 대화에 보내기", mcp__makerhub__chat_new: "새 대화 열기", mcp__makerhub__terminal_run: "명령 실행", mcp__makerhub__terminal_read: "터미널 출력 보기", mcp__makerhub__terminal_close: "터미널 닫기", mcp__makerhub__terminal_wait: "승인·결과 기다림", mcp__makerhub__plugin_wait: "승인·결과 기다림", mcp__makerhub__plugin_call: "플러그인 실행", mcp__makerhub__plugin_list: "플러그인 목록", Read: "읽음", read: "읽음", Glob: "파일 찾기", glob: "파일 찾기", Grep: "내용 찾기", grep: "내용 찾기", LS: "목록", ls: "목록", Edit: "고치기", MultiEdit: "여러 곳 고치기", Write: "쓰기" };
 const fmtSec = (s) => (s < 60 ? `${s}초` : `${Math.floor(s / 60)}분 ${s % 60}초`);
 
 // 작업 과정은 한 묶음으로 모아 접었다 폈다 합니다. 작업하는 동안 펼치고, 답 글이 나오거나 끝나면 접습니다.
@@ -632,7 +632,7 @@ function addEvent(ev) {
     A.turnStart = ev.t;
     A.lastStep = "시작하는 중";
   }
-  if (ev.kind === "user") A.log.append(h("div", { class: `ag-user${ev.from ? " from-chat" : ""}` }, ev.from ? h("div", { class: "ag-from" }, `↪ ${ev.from.projectName} · ${ev.from.title} 대화에서 온 메시지`) : null, ev.text, ...(ev.refs ?? []).map((d) => h("div", { class: "ag-ref-line" }, "📁 " + (d.split(/[\\/]/).filter(Boolean).pop() ?? d))), ...(ev.files ?? []).filter((f) => f.image).map((f) => h("img", { src: pj(`/api/agent/attach-file?name=${encodeURIComponent(f.name)}`), alt: f.label, class: "ag-thumb" }))));
+  if (ev.kind === "user") A.log.append(h("div", { class: `ag-user${ev.from ? " from-chat" : ""}` }, ev.from ? h("div", { class: "ag-from" }, `↪ ${ev.from.projectName} · ${ev.from.title} ${ev.from.created ? "대화가 이 일을 맡기려고 연 새 대화" : "대화에서 온 메시지"}`) : null, ev.text, ...(ev.refs ?? []).map((d) => h("div", { class: "ag-ref-line" }, "📁 " + (d.split(/[\\/]/).filter(Boolean).pop() ?? d))), ...(ev.files ?? []).filter((f) => f.image).map((f) => h("img", { src: pj(`/api/agent/attach-file?name=${encodeURIComponent(f.name)}`), alt: f.label, class: "ag-thumb" }))));
   else if (ev.kind === "tool") {
     const label = `${STEP_LABEL[ev.name] ?? ev.name} ${relPath(ev.detail)}`.trim();
     A.lastStep = label;
