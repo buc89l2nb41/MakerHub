@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>MakerHub</title>
   <link rel="stylesheet" href="vendor/xterm.css">
-  <link rel="stylesheet" href="app.css?v=48">
+  <link rel="stylesheet" href="app.css?v=49">
 </head>
 <body>
   <!-- 처음 화면: 프로젝트 목록 + 새 프로젝트 / 폴더 열기 -->
@@ -47,10 +47,24 @@
           <div class="pv-bar">
             <button id="pv-reload" class="icon" title="새로고침">↻</button>
             <input id="pv-url" class="pv-url" spellcheck="false" placeholder="http://localhost:포트" title="Enter로 이동 (이 PC의 localhost 주소만)">
+            <select id="pv-size" class="pv-size" title="화면 크기 (게임·웹을 여러 기기 크기로 확인)">
+              <option value="fill">창에 맞춤</option>
+              <option value="375x667">휴대폰 375×667</option>
+              <option value="390x844">휴대폰 390×844</option>
+              <option value="768x1024">태블릿 768×1024</option>
+              <option value="1280x720">1280×720</option>
+              <option value="1366x768">1366×768</option>
+              <option value="1920x1080">1920×1080</option>
+              <option value="custom">직접 입력…</option>
+            </select>
+            <button id="pv-rotate" class="icon" title="가로·세로 바꾸기" hidden>⟲</button>
+            <span id="pv-scale" class="pv-status" title="창에 다 보이게 줄인 비율"></span>
             <button id="pv-external" class="ghost" title="PC의 기본 브라우저로 열기">브라우저로 열기</button>
             <button id="pv-close" class="icon" title="닫기 (페이지는 내리고, 터미널에서 실행한 서버는 계속 돎)">×</button>
           </div>
-          <iframe id="pv-frame" class="pv-frame" title="화면 보기" allow="fullscreen; gamepad; autoplay; clipboard-read; clipboard-write"></iframe>
+          <div id="pv-stage" class="pv-stage">
+            <iframe id="pv-frame" class="pv-frame" title="화면 보기" allow="fullscreen; gamepad; autoplay; clipboard-read; clipboard-write"></iframe>
+          </div>
         </section>
         <section id="main-tools" class="main-panel" hidden>
           <div id="tool-cards" class="tool-cards"></div>
@@ -114,7 +128,7 @@
   <script src="project.js?v=17"></script>
   <script src="agent.js?v=39"></script>
   <script src="terminal.js?v=13"></script>
-  <script src="preview.js?v=3"></script>
+  <script src="preview.js?v=4"></script>
   <script src="setup.js?v=13"></script>
   <script src="phone.js?v=3"></script>
   <script src="plugins.js?v=8"></script>
