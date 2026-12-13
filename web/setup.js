@@ -456,23 +456,25 @@ async function loadModels(fresh = false) {
   if (!MODELS || fresh) MODELS = await api(`/api/agent/models${fresh ? "?fresh=1" : ""}`);
   return MODELS;
 }
-function modelPicker(engine, say, onChange) {
+// opts.chat: 에이전트 창에서 쓸 때 그 대화 번호 (그 대화에 기억). opts.current: 그 대화의 지금 모델.
+function modelPicker(engine, say, onChange, opts = {}) {
   const sel = h("select", { class: "model-pick", title: "모델" }, h("option", { value: "" }, "불러오는 중…"));
   loadModels()
     .then((m) => {
       const info = m[engine];
       const list = info.list.length ? info.list : [{ id: "", label: "기본" }];
       sel.replaceChildren(...list.map((x) => h("option", { value: x.id }, x.label)));
-      if (info.current && !list.some((x) => x.id === info.current)) sel.append(h("option", { value: info.current }, info.current));
-      sel.value = info.current ?? "";
+      const current = opts.current ?? info.current ?? "";
+      if (current && !list.some((x) => x.id === current)) sel.append(h("option", { value: current }, current));
+      sel.value = current;
       if (info.error) say?.(`${engine === "cursor" ? "Cursor" : "Claude"} 모델: ${info.error}`, true);
     })
     .catch((e) => say?.(e.message, true));
   sel.onchange = async () => {
     try {
-      await post("/api/agent/model", { engine, model: sel.value });
+      await post("/api/agent/model", { engine, model: sel.value, ...(opts.chat ? { chat: opts.chat } : {}) });
       if (MODELS) MODELS[engine].current = sel.value;
-      say?.(`${engine === "cursor" ? "Cursor Agent" : "Claude Code"} 모델: ${sel.options[sel.selectedIndex]?.text ?? sel.value}. 다음 메시지부터 씁니다.`);
+      say?.(`${engine === "cursor" ? "Cursor Agent" : "Claude Code"} 모델: ${sel.options[sel.selectedIndex]?.text ?? sel.value}. ${opts.chat ? "이 대화의 " : ""}다음 메시지부터 씁니다.`);
       onChange?.(sel.value);
     } catch (e) {
       say?.(e.message, true);

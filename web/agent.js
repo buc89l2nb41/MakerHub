@@ -346,9 +346,15 @@ function renderEngines() {
   sel.value = A.engine;
   // 엔진 옆 모델 고르기 (로그인한 엔진만)
   const mbox = $("#ag-model-box");
-  if (mbox && mbox.dataset.engine !== `${A.engine}|${e[A.engine]?.loggedIn}`) {
-    mbox.dataset.engine = `${A.engine}|${e[A.engine]?.loggedIn}`;
-    mbox.replaceChildren(e[A.engine]?.loggedIn && typeof modelPicker === "function" ? modelPicker(A.engine, (t, bad) => bad && alertErr(new Error(t))) : "");
+  // 모델은 대화마다 기억합니다. 대화를 바꾸면 그 대화의 모델이 보입니다.
+  const mkey = `${A.engine}|${e[A.engine]?.loggedIn}|${A.conv}|${A.models?.[A.engine] ?? ""}`;
+  if (mbox && mbox.dataset.engine !== mkey) {
+    mbox.dataset.engine = mkey;
+    const onPick = (m) => {
+      (A.models ??= {})[A.engine] = m;
+      mbox.dataset.engine = `${A.engine}|${e[A.engine]?.loggedIn}|${A.conv}|${m}`;
+    };
+    mbox.replaceChildren(e[A.engine]?.loggedIn && typeof modelPicker === "function" ? modelPicker(A.engine, (t, bad) => bad && alertErr(new Error(t)), onPick, { chat: A.conv, current: A.models?.[A.engine] ?? "" }) : "");
   }
   const cur = e[A.engine];
   const hint = $("#ag-hint");
@@ -506,6 +512,7 @@ async function agentPoll(fresh = false) {
       renderRefs();
     }
     A.engines = s.engines;
+    if (s.models) A.models = s.models;
     if (A.after === 0 && s.engine) A.engine = store("makerhub.agent.engine") || s.engine;
     renderEngines();
     if (A.after === 0) {

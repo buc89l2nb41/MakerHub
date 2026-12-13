@@ -294,7 +294,8 @@ ${help}`)) {
   };
   model.onchange = async () => {
     try {
-      await post("/api/agent/model", { engine: M.engine, model: model.value });
+      await post("/api/agent/model", { engine: M.engine, model: model.value, chat: agentEls?.conv ?? undefined });
+      (M.models ??= {})[M.engine] = model.value;
     } catch (e) {
       handleErr(e);
     }
@@ -747,6 +748,13 @@ async function pollAgent(fresh = false) {
     if (s.conv?.id && !A.conv) A.conv = s.conv.id;
     PJ.chat = A.conv;
     drawOthers(s.others ?? []);
+    // 모델은 대화마다 기억합니다. 대화가 바뀌거나 다른 곳에서 바꾸면 목록 값을 맞춥니다.
+    const modelsKey = JSON.stringify(s.models ?? {});
+    if (A.modelsKey !== modelsKey) {
+      A.modelsKey = modelsKey;
+      M.models = s.models ?? {};
+      if (A.engKey) loadPhoneModels(A.model);
+    }
     // 로그인 상태는 조금 늦게 새로 올 수 있어, 바뀌면 목록을 다시 채웁니다.
     const engKey = JSON.stringify(s.engines);
     if (A.engKey !== engKey) {
@@ -1064,7 +1072,9 @@ async function loadPhoneModels(sel) {
     const info = phoneModels[M.engine];
     const list = info?.list?.length ? info.list : [{ id: "", label: "기본" }];
     put(sel, list.map((x) => h("option", { value: x.id }, `모델: ${x.label}`)));
-    sel.value = info?.current ?? "";
+    const cur = M.models?.[M.engine] ?? info?.current ?? "";
+    if (cur && !list.some((x) => x.id === cur)) sel.append(h("option", { value: cur }, `모델: ${cur}`));
+    sel.value = cur;
   } catch {}
 }
 

@@ -1308,9 +1308,17 @@ async function handler(req, res, remote = null) {
         return send(res, 200, { claude: { list: CLAUDE_MODELS, current: cur.claude ?? "" }, cursor: { list: c.list, error: c.error ?? null, current: cur.cursor ?? "" } });
       }
       if (req.method === "POST" && url.pathname === "/api/agent/model") {
-        const { engine, model = "" } = await body(req);
+        const { engine, model = "", chat } = await body(req);
         if (engine !== "claude" && engine !== "cursor") return send(res, 400, { error: "엔진 이름이 이상합니다." });
         if (typeof model !== "string" || !validModel(model)) return send(res, 400, { error: "모델 이름이 이상합니다." });
+        // 에이전트 창에서 고르면 그 대화에 기억하고, 새 대화의 기본값(허브 설정)도 같이 바꿉니다.
+        if (chat) {
+          try {
+            findChat(chat).setModel(engine, model);
+          } catch (e) {
+            return send(res, 404, { error: e.message });
+          }
+        }
         ((settings.agent ??= {}).models ??= {})[engine] = model;
         writeJson(SETTINGS_FILE, settings);
         return send(res, 200, { ok: true, engine, model });

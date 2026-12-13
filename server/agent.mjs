@@ -554,6 +554,7 @@ export class AgentSession {
     this.ids = { claude: null, cursor: null, ...(v.ids ?? {}) };
     this.refs = Array.isArray(v.refs) ? v.refs.filter((d) => typeof d === "string") : [];
     this.engine = v.engine ?? this.engine;
+    this.models = v.models && typeof v.models === "object" ? { ...v.models } : {};
     this.events = (v.events ?? []).filter((e) => e.kind !== "approval" || e.status !== "pending");
     this.seq = this.events.at(-1)?.seq ?? 0;
     // 작업 중에 허브가 꺼졌던 대화는 마지막 메시지 뒤에 끝 표시가 없습니다. 멈췄다고 적어 둡니다.
@@ -571,8 +572,19 @@ export class AgentSession {
     this.conv = { id: AgentSession.newId(), title: null, created: Date.now() };
     this.ids = { claude: null, cursor: null };
     this.refs = [];
+    this.models = {};
     this.events = [];
     this.seq = 0;
+  }
+
+  // 이 대화의 모델. 대화마다 기억하고, 아직 고른 적이 없으면 허브 기본값(마지막으로 고른 모델)을 씁니다.
+  modelFor(engine) {
+    const m = this.models?.[engine];
+    return m != null ? m || null : this.hub.model?.(engine) || null;
+  }
+  setModel(engine, model) {
+    (this.models ??= {})[engine] = model;
+    this.save();
   }
 
   save() {
@@ -585,7 +597,7 @@ export class AgentSession {
       const tmp = `${this.convFile(this.conv.id)}.tmp`;
       writeFileSync(
         tmp,
-        JSON.stringify({ id: this.conv.id, title: this.conv.title, created: this.conv.created, updated: Date.now(), engine: this.engine, ids: this.ids, refs: this.refs ?? [], events: packText(this.events).slice(-MAX_EVENTS) }, null, 1),
+        JSON.stringify({ id: this.conv.id, title: this.conv.title, created: this.conv.created, updated: Date.now(), engine: this.engine, models: this.models ?? {}, ids: this.ids, refs: this.refs ?? [], events: packText(this.events).slice(-MAX_EVENTS) }, null, 1),
       );
       renameSync(tmp, this.convFile(this.conv.id));
     } catch {}
@@ -863,6 +875,7 @@ export class AgentSession {
     }
     return {
       engine: this.engine,
+      models: { claude: this.modelFor("claude") ?? "", cursor: this.modelFor("cursor") ?? "" },
       chat: this.conv?.id ?? null,
       conv: { id: this.conv?.id ?? null, title: this.title() },
       running: Boolean(this.child),
@@ -967,7 +980,9 @@ export class AgentSession {
     // 그림·참고 폴더는 이 메시지 하나에만 붙습니다. 다음 메시지에는 다시 붙여야 합니다.
     this.refs = [];
     if (!from) this.agentMessages = 0; // 사람이 말하면 에이전트끼리 주고받은 수를 다시 셉니다
-    this.push({ kind: "user", engine, model: this.hub.model?.(engine) || null, text, refs, ...(from ? { from } : {}), files: files.map((f) => ({ name: f.name, label: f.name.replace(/^[a-z0-9]+-[0-9a-f]{6}-/, ""), image: IMAGE_EXT.has(path.extname(f.name).toLowerCase()) })) });
+    // 처음 보낼 때 그때의 기본 모델을 이 대화에 고정합니다 (다른 대화에서 모델을 바꿔도 이 대화는 그대로).
+    if (this.models?.[engine] == null) (this.models ??= {})[engine] = this.hub.model?.(engine) || "";
+    this.push({ kind: "user", engine, model: this.modelFor(engine), text, refs, ...(from ? { from } : {}), files: files.map((f) => ({ name: f.name, label: f.name.replace(/^[a-z0-9]+-[0-9a-f]{6}-/, ""), image: IMAGE_EXT.has(path.extname(f.name).toLowerCase()) })) });
     this.save(); // 보낸 메시지는 바로 저장합니다
     let sendText = from
       ? `[MakerHub: 다른 대화에서 온 메시지]\n보낸 곳: ${from.projectName} · "${from.title}" (대화 번호 ${from.chat})\n사용자가 직접 쓴 메시지가 아니라 다른 대화의 에이전트가 보낸 메시지입니다. 답이나 결과를 돌려줘야 하면 mcp__makerhub__chat_send에 그 대화 번호를 넣어 보냅니다. 필요 없으면 보내지 않습니다.\n\n${text}`
@@ -1109,7 +1124,7 @@ export class AgentSession {
     for (const d of this.hub.pluginOutputDirs?.() ?? []) args.push("--add-dir", d);
     for (const d of this.lastExtraDirs ?? []) args.push("--add-dir", d);
     if (this.ids.claude) args.push("--resume", this.ids.claude);
-    const model = this.hub.model?.("claude");
+    const model = this.modelFor("claude");
     if (model) args.push("--model", model);
     const c = claudeCmd(exe, args);
     return { cmd: c.cmd, args: c.args, stdin: text, env: { MCP_TOOL_TIMEOUT: String(20 * 60 * 1000) } };
@@ -1146,7 +1161,7 @@ export class AgentSession {
     for (const d of this.hub.pluginOutputDirs?.() ?? []) args.push("--add-dir", d);
     for (const d of this.lastExtraDirs ?? []) args.push("--add-dir", d);
     if (this.ids.cursor) args.push("--resume", this.ids.cursor);
-    const model = this.hub.model?.("cursor");
+    const model = this.modelFor("cursor");
     if (model) args.push("--model", model);
     args.push("--", text);
     return { cmd: c.node, args, stdin: null, env: cursorEnv() };
