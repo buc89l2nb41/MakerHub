@@ -76,8 +76,11 @@ function setActivity(act) {
   $("#side-tools").hidden = act !== "tools";
   $("#main-explorer").hidden = act !== "explorer";
   $("#main-tools").hidden = act !== "tools";
-  // 미리보기를 보던 중이면 닫습니다 (실행은 계속됨, ▶ 실행으로 다시 봄)
+  // 미리보기를 보던 중이면 닫습니다. 숨기기만 하면 게임 소리 등이 계속 나므로 페이지도 내립니다.
+  // (터미널에서 실행한 서버는 계속 돎. 주소를 다시 누르면 다시 열림)
   $("#main-preview").hidden = true;
+  const pv = $("#pv-frame");
+  if (pv?.getAttribute("src") && pv.getAttribute("src") !== "about:blank") pv.src = "about:blank";
   if (act === "tools") renderToolMain();
 }
 for (const b of document.querySelectorAll(".activity button")) b.addEventListener("click", () => setActivity(b.dataset.act));
