@@ -22,6 +22,7 @@ function frameFor(dir) {
   f.allow = "fullscreen; gamepad; autoplay; clipboard-read; clipboard-write";
   f.src = `work.html?project=${encodeURIComponent(dir)}`;
   f.addEventListener("load", () => {
+    f.contentWindow?.addEventListener("pointerdown", askNotify, { once: true }); // 알림 허락은 처음 누를 때 한 번 묻습니다
     // 작업 화면의 터미널·에이전트 단추 상태를 위 막대에 비춥니다.
     const doc = f.contentDocument;
     if (!doc) return;
@@ -137,8 +138,27 @@ function gone(dir) {
 }
 const w0 = (dir) => SH.frames.get(key(dir))?.contentWindow;
 
+// 알림: 허락받은 브라우저에서는 이 화면이 직접 띄웁니다. 누르면 새 창 대신 이 창의 그 프로젝트 탭으로 갑니다.
+const canNotify = () => "Notification" in window && Notification.permission === "granted";
+function askNotify() {
+  if ("Notification" in window && Notification.permission === "default") Notification.requestPermission().catch(() => {});
+}
+document.addEventListener("pointerdown", askNotify, { once: true });
+function showNote(n) {
+  try {
+    const note = new Notification(`MakerHub · ${n.title}`, { body: n.body, tag: `makerhub-${n.dir ?? ""}`, silent: true });
+    note.onclick = () => {
+      window.focus();
+      if (n.dir && SH.tabs.some((t) => key(t.dir) === key(n.dir))) show(SH.tabs.find((t) => key(t.dir) === key(n.dir)).dir);
+      note.close();
+    };
+  } catch {}
+}
+
 async function load() {
-  const r = await call(`/api/projects/tabs${document.hasFocus() ? "?focus=1" : ""}`);
+  const q = [document.hasFocus() ? "focus=1" : "", canNotify() ? "notif=1" : ""].filter(Boolean).join("&");
+  const r = await call(`/api/projects/tabs${q ? `?${q}` : ""}`);
+  for (const n of r.notes ?? []) showNote(n);
   for (const t of r.tabs) {
     const old = SH.tabs.find((x) => key(x.dir) === key(t.dir));
     if (old && (old.running || old.pending) && !t.running && !t.pending && !isActive(t.dir)) SH.seen.set(key(t.dir), "done");

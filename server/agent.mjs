@@ -506,8 +506,12 @@ export class AgentSession {
     if (plugin) {
       const name = `${plugin.pluginName} · ${plugin.toolTitle}`;
       const ev = { tool: "plugin", plugin: name };
-      if (plugin.paid) return risky(name, "돈이 드는 도구", ev, true);
-      if (plugin.external) return risky(name, "비용을 알 수 없는 외부 프로그램의 도구", ev, true);
+      // 돈이 들 수 있는 도구: 전부 실행이면 실행하고, 이 입력 그대로 한 번만 쓸 수 있는 승인을 남깁니다 (허브가 실행 직전에 확인).
+      if (plugin.paid || plugin.external) {
+        if (mode !== "all") return risky(name, plugin.paid ? "돈이 드는 도구" : "비용을 알 수 없는 외부 프로그램의 도구", ev);
+        if (plugin.paid) (this.paidApprovals ??= []).push({ key: plugin.key, hash: plugin.argsHash, exp: Date.now() + 2 * 60 * 1000 });
+        return run({ ...ev, paid: true, cost: plugin.costHint?.note ?? null });
+      }
       return run(ev);
     }
     if (tool === "terminal_run") {

@@ -34,6 +34,9 @@ export class Notifier {
     Object.assign(this, { file, allowed, url, desktop });
     this.timers = new Map();
     this.pcSeen = 0; // PC 화면을 보고 있던 마지막 시각
+    this.pcOpen = 0; // 브라우저 알림을 허락한 PC 화면이 열려 있던 마지막 시각
+    this.pcNotes = []; // 그 화면이 가져가 브라우저 알림으로 띄울 것 (누르면 열려 있던 그 창으로 감)
+    this.noteId = 0;
     this.data = { subs: [] };
     try {
       if (existsSync(file)) this.data = JSON.parse(readFileSync(file, "utf8"));
@@ -104,7 +107,30 @@ export class Notifier {
   // 휴대폰에는 늘, PC에는 MakerHub 화면을 보고 있지 않을 때만
   notify(msg) {
     this.pushAll(msg);
-    if (Date.now() - this.pcSeen > 6000) this.toast(msg);
+    if (Date.now() - this.pcSeen <= 6000) return;
+    // 열려 있는 MakerHub 화면이 있으면 그 화면이 브라우저 알림을 띄웁니다. 누르면 새 창이 아니라 그 창으로 갑니다.
+    if (!this.desktop && Date.now() - this.pcOpen <= 6000) {
+      this.pcNotes.push({ id: ++this.noteId, title: msg.title, body: msg.body, dir: msg.dir ?? null, at: Date.now() });
+      this.pcNotes = this.pcNotes.slice(-20);
+      // 화면이 3초 안에 가져가지 않으면(멈춤·닫힘) 예전처럼 Windows 알림으로 띄웁니다.
+      const id = this.noteId;
+      setTimeout(() => {
+        const left = this.pcNotes.find((n) => n.id === id);
+        if (!left) return;
+        this.pcNotes = this.pcNotes.filter((n) => n.id !== id);
+        this.toast(msg);
+      }, 3000);
+      return;
+    }
+    this.toast(msg);
+  }
+
+  // PC 화면이 2초마다 가져갑니다. 한 화면에만 주어 창이 여러 개여도 한 번만 뜹니다.
+  takeNotes() {
+    this.pcOpen = Date.now();
+    const out = this.pcNotes;
+    this.pcNotes = [];
+    return out;
   }
 
   // 글은 환경 변수로 넘겨서 명령으로 실행되지 않게 합니다. 자는 동안 깨우지 않게 소리는 내지 않습니다.

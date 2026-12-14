@@ -1664,7 +1664,10 @@ async function handler(req, res, remote = null) {
       return send(res, 200, { root: projects.root, recent, current: projectView(cur) });
     }
     if (!remote && url.searchParams.has("focus")) notifier.pcSeen = Date.now(); // PC에서 보고 있음
-    if (req.method === "GET" && url.pathname === "/api/projects/tabs") return send(res, 200, { tabs: projectTabs(), current: projects.current });
+    if (req.method === "GET" && url.pathname === "/api/projects/tabs") {
+      const notes = !remote && url.searchParams.has("notif") ? notifier.takeNotes() : [];
+      return send(res, 200, { tabs: projectTabs(), current: projects.current, notes });
+    }
     if (req.method === "POST" && url.pathname === "/api/projects/root") {
       const { root } = await body(req);
       if (!root || !path.isAbsolute(root)) return send(res, 400, { error: "전체 경로를 넣어 주세요 (예: D:/Games)." });
