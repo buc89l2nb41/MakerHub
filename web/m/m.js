@@ -276,6 +276,17 @@ ${help}`)) {
     modeSel.blur();
     drawMode(agentEls.mode);
   };
+  // 인터넷 사용 (이 프로젝트)
+  const netBtn = h("button", { class: "ag-net", title: "인터넷 사용" }, "🌐 꺼짐");
+  netBtn.onclick = async () => {
+    try {
+      const on = !agentEls.net;
+      if (on && !confirm("이 프로젝트에서 인터넷 사용을 켤까요?\n\n에이전트가 확인용 Chrome으로 바깥 사이트를 열어 볼 수 있습니다. 매번 묻기에서는 처음 여는 사이트마다 묻고, 바깥 페이지를 본 뒤에는 명령을 자동으로 실행하지 않습니다.")) return;
+      drawNet((await post("/api/agent/net", { net: on })).net);
+    } catch (e) {
+      handleErr(e);
+    }
+  };
   const model = h("select", { class: "m-model" });
   const convSel = h("select", { class: "m-model" });
   convSel.onchange = async () => {
@@ -341,8 +352,8 @@ ${help}`)) {
   clearInterval(agentEls?.tick);
   const others = h("div", { class: "ag-others", hidden: true });
   PJ.chat = null; // 지금 보는 대화는 state로 다시 받습니다
-  agentEls = { modeSel, mode: null, sel, model, convSel, conv: null, log, box, send, cur: null, items: new Map(), running: false, drawRefs, working, queueBox, others, steps: null, turnStart: null, lastStep: "" };
-  put(main, h("div", { class: "ag" }, h("div", { class: "ag-top" }, convSel, h("button", { "aria-label": "대화 목록", onclick: renderConvs }, "☰"), newBtn), others, h("div", { class: "ag-top" }, sel, model), log, working, queueBox, refsRow, chips, h("div", { class: "ag-compose" }, photo, folderBtn, picker, box, send), h("div", { class: "ag-mode-row" }, "실행 방식", modeSel)));
+  agentEls = { modeSel, netBtn, net: false, mode: null, sel, model, convSel, conv: null, log, box, send, cur: null, items: new Map(), running: false, drawRefs, working, queueBox, others, steps: null, turnStart: null, lastStep: "" };
+  put(main, h("div", { class: "ag" }, h("div", { class: "ag-top" }, convSel, h("button", { "aria-label": "대화 목록", onclick: renderConvs }, "☰"), newBtn), others, h("div", { class: "ag-top" }, sel, model), log, working, queueBox, refsRow, chips, h("div", { class: "ag-compose" }, photo, folderBtn, picker, box, send), h("div", { class: "ag-mode-row" }, "실행 방식", modeSel, netBtn)));
   drawRefs();
   log.addEventListener("scroll", () => log.scrollTop < 80 && loadOlderPhone());
   loadPhoneConvs(convSel);
@@ -537,7 +548,7 @@ async function openProjectPath(rel) {
   showTab("files");
 }
 
-const STEP_LABEL = { mcp__makerhub__chat_list: "다른 대화 목록 보기", mcp__makerhub__chat_read: "다른 대화 읽기", mcp__makerhub__chat_send: "다른 대화에 보내기", mcp__makerhub__chat_new: "새 대화 열기", mcp__makerhub__terminal_run: "명령 실행", mcp__makerhub__terminal_read: "터미널 출력 보기", mcp__makerhub__terminal_close: "터미널 닫기", mcp__makerhub__terminal_wait: "승인·결과 기다림", mcp__makerhub__plugin_wait: "승인·결과 기다림", mcp__makerhub__plugin_call: "플러그인 실행", mcp__makerhub__plugin_list: "플러그인 목록", Read: "읽음", read: "읽음", Glob: "파일 찾기", glob: "파일 찾기", Grep: "내용 찾기", grep: "내용 찾기", LS: "목록", ls: "목록", Edit: "고치기", MultiEdit: "여러 곳 고치기", Write: "쓰기" };
+const STEP_LABEL = { mcp__makerhub__browser_open: "Chrome에서 열기", mcp__makerhub__browser_screenshot: "Chrome 화면 보기", mcp__makerhub__browser_act: "Chrome 조작", mcp__makerhub__browser_read: "Chrome 글·콘솔 읽기", mcp__makerhub__browser_eval: "Chrome에서 JS 실행", mcp__makerhub__browser_close: "Chrome 탭 닫기", mcp__makerhub__browser_wait: "승인·결과 기다림", mcp__makerhub__chat_list: "다른 대화 목록 보기", mcp__makerhub__chat_read: "다른 대화 읽기", mcp__makerhub__chat_send: "다른 대화에 보내기", mcp__makerhub__chat_new: "새 대화 열기", mcp__makerhub__terminal_run: "명령 실행", mcp__makerhub__terminal_read: "터미널 출력 보기", mcp__makerhub__terminal_close: "터미널 닫기", mcp__makerhub__terminal_wait: "승인·결과 기다림", mcp__makerhub__plugin_wait: "승인·결과 기다림", mcp__makerhub__plugin_call: "플러그인 실행", mcp__makerhub__plugin_list: "플러그인 목록", Read: "읽음", read: "읽음", Glob: "파일 찾기", glob: "파일 찾기", Grep: "내용 찾기", grep: "내용 찾기", LS: "목록", ls: "목록", Edit: "고치기", MultiEdit: "여러 곳 고치기", Write: "쓰기" };
 const fmtSec = (s) => (s < 60 ? `${s}초` : `${Math.floor(s / 60)}분 ${s % 60}초`);
 
 // 작업 과정은 한 묶음으로 모아 접었다 폈다 합니다. 작업하는 동안 펼치고, 답 글이 나오거나 끝나면 접습니다.
@@ -649,6 +660,10 @@ function addEvent(ev) {
     const label = `자동 승인 · 명령 ${ev.command ?? ""}`;
     A.lastStep = label;
     addStep(h("div", { class: "ag-tool auto" }, label), label);
+  } else if (ev.kind === "auto" && ev.tool === "browser") {
+    const label = `자동 승인 · Chrome ${ev.command ?? ""}`;
+    A.lastStep = label;
+    addStep(h("div", { class: "ag-tool auto" }, label), label);
   } else if (ev.kind === "auto") {
     const label = `자동 승인 · ${{ Write: "쓰기", Delete: "지우기", Edit: "고치기" }[ev.tool] ?? "고치기"} ${relPath(ev.file)}${ev.kept ? " (보관함에 둠)" : ""}`;
     A.lastStep = label;
@@ -696,6 +711,8 @@ function addEvent(ev) {
     const prev = [];
     if (plug) prev.push(h("p", { class: "msg" }, plug.paid ? `유료 · ${plug.costHint?.note ?? "예상 비용 정보 없음"}` : "무료 도구입니다."), h("pre", { class: "ag-code" }, JSON.stringify(inp.arguments ?? {}, null, 2).slice(0, 1500)));
     const cmd = ev.tool === "terminal_run";
+    const web = ev.tool === "browser";
+    if (web) prev.push(h("pre", { class: "ag-code ag-cmd" }, inp.action === "바깥 사이트 열기" ? String(inp.url ?? "") : String(inp.code ?? "").slice(0, 2000)), h("p", { class: "msg" }, inp.action === "바깥 사이트 열기" ? "승인하면 이 프로젝트에서 이 사이트는 다시 묻지 않습니다." : `페이지: ${inp.url ?? ""}`));
     if (cmd) prev.push(h("pre", { class: "ag-code ag-cmd" }, String(inp.command ?? "")), h("p", { class: "msg" }, "에이전트 터미널 탭에서 실행됩니다. [터미널] 탭에서 보고 멈출 수 있습니다."));
     if (ev.tool === "Write") prev.push(h("pre", { class: "ag-diff add" }, String(inp.content ?? "").slice(0, 3000)));
     else if (ev.tool === "Edit" || ev.tool === "MultiEdit")
@@ -722,7 +739,7 @@ function addEvent(ev) {
     if (keep) keep.onclick = () => decide(true, true);
     const row = h("div", { class: "row" }, yes, no);
     A.items.set(ev.id, { row, status, keep });
-    A.log.append(h("div", { class: "ag-ap" }, h("b", {}, plug?.paid ? "유료 · 승인 필요" : "승인 필요"), h("span", {}, cmd ? "터미널에서 명령을 실행하려고 합니다" : plug ? `${plug.pluginName} · ${plug.toolTitle}을(를) 실행하려고 합니다` : file ? `${file} 파일을 ${ev.tool === "Write" || (ev.tool === "Binary" && ev.op === "add") ? "새로 쓰려고" : ev.tool === "Delete" ? "지우려고" : "고치려고"} 합니다` : `${ev.tool} 사용`), ...prev, row, keep, status));
+    A.log.append(h("div", { class: "ag-ap" }, h("b", {}, plug?.paid ? "유료 · 승인 필요" : "승인 필요"), h("span", {}, web ? (inp.action === "바깥 사이트 열기" ? "확인용 Chrome에서 바깥 사이트를 열려고 합니다" : "확인용 Chrome의 페이지 안에서 JS를 실행하려고 합니다") : cmd ? "터미널에서 명령을 실행하려고 합니다" : plug ? `${plug.pluginName} · ${plug.toolTitle}을(를) 실행하려고 합니다` : file ? `${file} 파일을 ${ev.tool === "Write" || (ev.tool === "Binary" && ev.op === "add") ? "새로 쓰려고" : ev.tool === "Delete" ? "지우려고" : "고치려고"} 합니다` : `${ev.tool} 사용`), ...prev, row, keep, status));
     navigator.vibrate?.(80);
   } else if (ev.kind === "approval-result") {
     const it = A.items.get(ev.id);
@@ -787,6 +804,7 @@ async function pollAgent(fresh = false) {
     A.send.textContent = s.running ? "대기열에" : "보내기";
     drawQueue(s.queue);
     drawMode(s.mode);
+    drawNet(s.net);
     M.timer = setTimeout(pollAgent, s.running || s.pending?.length ? 700 : 2500);
   } catch (e) {
     handleErr(e, () => (M.timer = setTimeout(pollAgent, 3000)));
@@ -902,6 +920,13 @@ const RUN_MODES = [
   ["skip", "위험하면 건너뛰기", "승인 창이 뜨지 않습니다. 위험한 일과 유료 도구는 건너뛰고 다음 일로 넘어갑니다. 걸어 두고 잘 때 알맞습니다."],
   ["all", "전부 실행", "승인 창이 뜨지 않고 위험한 일도 모두 실행합니다(프로젝트 밖 파일 지우기, git push 포함). 되돌리지 못할 수 있습니다. 유료 도구, 드라이브나 프로젝트 통째로 지우기, PC·MakerHub 끄기만 건너뜁니다."],
 ];
+function drawNet(on) {
+  const b = agentEls?.netBtn;
+  if (!b || on == null) return;
+  agentEls.net = Boolean(on);
+  b.textContent = on ? "🌐 켜짐" : "🌐 꺼짐";
+  b.classList.toggle("on", Boolean(on));
+}
 function drawMode(mode) {
   const b = agentEls?.modeSel;
   if (!b || !mode) return;

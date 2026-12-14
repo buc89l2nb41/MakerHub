@@ -241,8 +241,10 @@ html, body { width: 100%; max-width: 100%; overflow-x: hidden; overscroll-behavi
 .m-other[hidden] { display: none; }
 .m-ask { flex: none; color: #e0a84a; font-size: 13px; }
 .ag-tool.skip { color: #e0a84a; }
-.ag-mode-row { flex: none; display: flex; align-items: center; gap: 8px; padding-bottom: 8px; font-size: 13px; color: var(--muted); }
+.ag-mode-row { flex: none; display: flex; align-items: center; gap: 8px; white-space: nowrap; padding-bottom: 8px; font-size: 13px; color: var(--muted); }
 .ag-mode { width: auto; padding: 6px 8px; font-size: 13px; }
+.ag-net { margin-left: auto; padding: 6px 8px; font-size: 13px; white-space: nowrap; }
+.ag-net.on { color: var(--warn); border-color: var(--warn); }
 .m-bell { flex: none; background: none; border: 0; padding: 4px 8px; font-size: 16px; }
 .m-steps { padding-left: 22px; line-height: 1.7; }
 .m-main > .row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }

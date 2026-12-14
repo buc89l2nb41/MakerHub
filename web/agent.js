@@ -4,7 +4,7 @@ const AG_FIRST = 20; // 처음에 보여 줄 대화 사건 수 (빨리 켜지게
 const AG_PAGE = 100; // 위로 올릴 때 더 불러오는 수
 const A = { attach: [], refs: [], conv: null, after: 0, engines: null, engine: store("makerhub.agent.engine") || "claude", running: false, items: new Map(), curText: null, timer: null, project: null };
 
-const TOOL_LABEL = { mcp__makerhub__chat_list: "다른 대화 목록 보기", mcp__makerhub__chat_read: "다른 대화 읽기", mcp__makerhub__chat_send: "다른 대화에 보내기", mcp__makerhub__chat_new: "새 대화 열기", mcp__makerhub__terminal_run: "명령 실행", mcp__makerhub__terminal_read: "터미널 출력 보기", mcp__makerhub__terminal_close: "터미널 닫기", mcp__makerhub__terminal_wait: "승인·결과 기다림", mcp__makerhub__plugin_wait: "승인·결과 기다림", mcp__makerhub__plugin_call: "플러그인 실행", mcp__makerhub__plugin_list: "플러그인 목록 보기", Read: "읽음", Glob: "파일 찾기", Grep: "내용 찾기", LS: "목록", Edit: "고치기", Write: "쓰기", MultiEdit: "여러 곳 고치기", read: "읽음", glob: "파일 찾기", grep: "내용 찾기", ls: "목록" };
+const TOOL_LABEL = { mcp__makerhub__browser_open: "Chrome에서 열기", mcp__makerhub__browser_screenshot: "Chrome 화면 보기", mcp__makerhub__browser_act: "Chrome 조작", mcp__makerhub__browser_read: "Chrome 글·콘솔 읽기", mcp__makerhub__browser_eval: "Chrome에서 JS 실행", mcp__makerhub__browser_close: "Chrome 탭 닫기", mcp__makerhub__browser_wait: "승인·결과 기다림", mcp__makerhub__chat_list: "다른 대화 목록 보기", mcp__makerhub__chat_read: "다른 대화 읽기", mcp__makerhub__chat_send: "다른 대화에 보내기", mcp__makerhub__chat_new: "새 대화 열기", mcp__makerhub__terminal_run: "명령 실행", mcp__makerhub__terminal_read: "터미널 출력 보기", mcp__makerhub__terminal_close: "터미널 닫기", mcp__makerhub__terminal_wait: "승인·결과 기다림", mcp__makerhub__plugin_wait: "승인·결과 기다림", mcp__makerhub__plugin_call: "플러그인 실행", mcp__makerhub__plugin_list: "플러그인 목록 보기", Read: "읽음", Glob: "파일 찾기", Grep: "내용 찾기", LS: "목록", Edit: "고치기", Write: "쓰기", MultiEdit: "여러 곳 고치기", read: "읽음", glob: "파일 찾기", grep: "내용 찾기", ls: "목록" };
 
 function agentOpen(open) {
   $(".wb").classList.toggle("agent-open", open);
@@ -123,6 +123,7 @@ function pluginResult(ev) {
 function approvalCard(ev) {
   if (ev.tool === "mcp__makerhub__plugin_call") return pluginApprovalCard(ev);
   if (ev.tool === "terminal_run") return termApprovalCard(ev);
+  if (ev.tool === "browser") return browserApprovalCard(ev);
   const inp = ev.input ?? {};
   const file = inp.file_path ?? inp.path ?? inp.notebook_path ?? "";
   const preview = h("div", { class: "ag-preview" });
@@ -165,6 +166,24 @@ function termApprovalCard(ev) {
     h("div", { class: "ag-ap-head" }, h("b", {}, "승인 필요"), h("span", {}, "터미널에서 명령을 실행하려고 합니다")),
     h("pre", { class: "ag-code ag-cmd" }, String(ev.input?.command ?? "")),
     h("p", { class: "msg" }, `실행 위치: ${ev.input?.cwd ?? ""} · 에이전트 터미널 탭에서 실행되고, 거기서 Ctrl+C로 멈출 수 있습니다.`),
+    h("div", { class: "actions" }, yes, no, status),
+  );
+  return { card, yes, no, status };
+}
+
+// 확인용 Chrome: 바깥 사이트를 처음 열 때, 페이지 안에서 JS를 실행할 때
+function browserApprovalCard(ev) {
+  const inp = ev.input ?? {};
+  const status = h("span", { class: "ag-status" });
+  const yes = h("button", { class: "primary", onclick: () => decide(ev.id, true) }, "승인");
+  const no = h("button", { onclick: () => decide(ev.id, false) }, "거절");
+  const site = inp.action === "바깥 사이트 열기";
+  const card = h(
+    "div",
+    { class: "ag-approval" },
+    h("div", { class: "ag-ap-head" }, h("b", {}, "승인 필요"), h("span", {}, site ? "확인용 Chrome에서 바깥 사이트를 열려고 합니다" : "확인용 Chrome의 페이지 안에서 JS를 실행하려고 합니다")),
+    h("pre", { class: "ag-code ag-cmd" }, site ? String(inp.url ?? "") : String(inp.code ?? "").slice(0, 4000)),
+    h("p", { class: "msg" }, site ? "승인하면 이 프로젝트에서 이 사이트는 다시 묻지 않습니다. 페이지에 적힌 글이 에이전트를 속이려 할 수 있어, 이번 일에서는 명령 실행을 자동으로 승인하지 않습니다." : `페이지: ${inp.url ?? ""}`),
     h("div", { class: "actions" }, yes, no, status),
   );
   return { card, yes, no, status };
@@ -287,6 +306,10 @@ function agentAppend(ev) {
     const label = `자동 승인 · 명령 ${ev.command ?? ""}`;
     A.lastStep = label;
     addStep(h("div", { class: "ag-tool auto", title: label }, h("span", { class: "ag-tool-name" }, "자동 승인 · 명령"), " ", h("code", {}, ev.command ?? "")), label);
+  } else if (ev.kind === "auto" && ev.tool === "browser") {
+    const label = `자동 승인 · Chrome ${ev.command ?? ""}`;
+    A.lastStep = label;
+    addStep(h("div", { class: "ag-tool auto", title: label }, h("span", { class: "ag-tool-name" }, "자동 승인 · Chrome"), " ", h("code", {}, ev.command ?? "")), label);
   } else if (ev.kind === "auto") {
     const verb = { Write: "쓰기", Delete: "지우기", Edit: "고치기" }[ev.tool] ?? "고치기";
     const label = `자동 승인 · ${verb} ${relPath(ev.file ?? "")}`;
@@ -547,7 +570,36 @@ const RUN_MODES = [
   ["all", "전부 실행", "승인 창이 뜨지 않고 위험한 일도 모두 실행합니다(프로젝트 밖 파일 지우기, git push 포함). 되돌리지 못할 수 있습니다. 유료 도구, 드라이브나 프로젝트 통째로 지우기, PC·MakerHub 끄기만 건너뜁니다."],
 ];
 for (const [id, name, help] of RUN_MODES) $("#ag-mode").append(h("option", { value: id, title: help }, name));
+// 인터넷 사용 (이 프로젝트): 켜면 에이전트가 확인용 Chrome으로 바깥 사이트를 엽니다.
+const NET_HELP = "인터넷 사용 (이 프로젝트)\n\n켜면 에이전트가 확인용 Chrome으로 바깥 사이트를 열어 볼 수 있습니다. 매번 묻기에서는 처음 여는 사이트마다 묻습니다. 바깥 페이지를 본 뒤에는 명령을 자동으로 실행하지 않습니다.\n꺼져 있어도 이 PC 주소(localhost)의 게임·페이지는 열어 확인합니다.";
+function renderNet(on) {
+  const b = $("#ag-net");
+  A.net = Boolean(on);
+  b.classList.toggle("on", A.net);
+  b.textContent = A.net ? "🌐 인터넷 켜짐" : "🌐";
+  b.title = `${NET_HELP}\n\n지금: ${A.net ? "켜짐" : "꺼짐"} (누르면 ${A.net ? "끔" : "켬"})`;
+}
+$("#ag-net").addEventListener("click", async () => {
+  if (!A.net && !confirm("이 프로젝트에서 인터넷 사용을 켤까요?\n\n에이전트가 확인용 Chrome으로 바깥 사이트를 열어 볼 수 있습니다. 매번 묻기에서는 처음 여는 사이트마다 묻고, 바깥 페이지를 본 뒤에는 명령을 자동으로 실행하지 않습니다.")) return;
+  try {
+    renderNet((await post("/api/agent/net", { net: !A.net })).net);
+  } catch (err) {
+    alertErr(err);
+  }
+});
+$("#ag-chrome").addEventListener("click", async (e) => {
+  const b = e.currentTarget;
+  b.disabled = true;
+  try {
+    await post("/api/browser/show", {});
+  } catch (err) {
+    alertErr(err);
+  } finally {
+    b.disabled = false;
+  }
+});
 function renderMode(s) {
+  if ("net" in s) renderNet(s.net);
   const b = $("#ag-mode");
   A.mode = s.mode;
   if (document.activeElement !== b) b.value = s.mode;
