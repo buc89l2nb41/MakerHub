@@ -1,9 +1,9 @@
 // PC 화면의 "플러그인 관리" 창: 붙인 도구 점검·설치·키 설정·검사·떼기, 그리고 새로 붙이기
-// (추천 플러그인 / MakerHub 플러그인 폴더). 다른 프로그램을 플러그인으로 바꾸는 AI용 안내서를 보고 복사합니다.
+// (MakerHub 플러그인 폴더). 다른 프로그램을 플러그인으로 바꾸는 AI용 안내서를 보고 복사합니다.
 // app.js의 h, $, api, post, refresh, browseFolder를 씁니다.
 const KIND_TEXT = { mcp: "MCP 플러그인", web: "웹 화면 도구", app: "PC 프로그램" };
 
-async function openPlugins(startTab = null) {
+async function openPlugins() {
   if ($("dialog.plugins")) return;
   const dlg = h("dialog", { class: "dlg plugins" });
   const listBox = h("div", { class: "pl-list" });
@@ -30,7 +30,6 @@ async function openPlugins(startTab = null) {
   let timer = null;
   const openEnv = new Set(); // 키 설정을 펼친 도구
   const checks = new Map(); // id → { running, result, paid }
-  let tab = startTab ?? "catalog";
   const say = (t, bad) => {
     note.className = `msg wz-note${bad ? " bad" : ""}`;
     note.textContent = t ?? "";
@@ -136,47 +135,7 @@ async function openPlugins(startTab = null) {
 
   // ---------- 붙이기 ----------
   function drawAdd() {
-    const tabs = [
-      ["catalog", "추천 플러그인"],
-      ["folder", "MakerHub 플러그인"],
-    ];
-    const bar = h(
-      "div",
-      { class: "pl-tabs" },
-      tabs.map(([k, label]) =>
-        h(
-          "button",
-          {
-            class: tab === k ? "on" : "",
-            onclick: () => {
-              tab = k;
-              say("");
-              drawAdd();
-            },
-          },
-          label,
-        ),
-      ),
-    );
-    if (tab !== "catalog" && tab !== "folder") tab = "catalog";
-    put(addBox, bar, tab === "catalog" ? catalogPane() : folderPane());
-  }
-
-  function catalogPane() {
-    const items = data.catalog.filter((c) => !c.connected);
-    if (!items.length) return h("p", { class: "msg" }, "추천 플러그인을 모두 붙였습니다.");
-    return h(
-      "div",
-      { class: "setup-list" },
-      items.map((c) =>
-        h(
-          "div",
-          { class: "setup-row" },
-          h("div", { class: "setup-main" }, h("div", { class: "setup-name" }, c.name, c.paid ? h("span", { class: "setup-badge need" }, "유료 기능 있음") : null), h("p", { class: "msg" }, c.summary), c.note ? h("p", { class: "msg" }, c.note) : null),
-          c.ready ? h("button", { onclick: () => act(() => post("/api/plugins/connect", { dir: c.dir }), `${c.name}을(를) 붙였습니다.`) }, "붙이기") : null,
-        ),
-      ),
-    );
+    put(addBox, folderPane());
   }
 
   function folderPane() {
