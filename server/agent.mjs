@@ -210,6 +210,8 @@ const SEEN_IMAGE_MAX = 10 * 1024 * 1024;
 export const MAX_RUNNING = 3;
 // 사람이 말하지 않는 사이에 다른 대화(에이전트)에게서 받을 수 있는 메시지 수 (서로 끝없이 주고받지 않게)
 const MAX_AGENT_MESSAGES = 10;
+// CLI가 --resume의 세션을 찾지 못했을 때 내는 말 (Claude: "No conversation found with session ID")
+const RESUME_LOST_RE = /no conversation found|(conversation|session|chat)[^\n]{0,40}(not found|does not exist|could not be found)|(could not|cannot|failed to) (find|load|resume) (the )?(conversation|session|chat)/i;
 export const MAX_AGENT_NEW_CHATS = 3; // 사람이 한 번 말한 뒤 에이전트가 chat_new로 여는 대화 수
 const CONV_RE = /^[0-9a-z-]{6,40}$/;
 
@@ -560,6 +562,7 @@ export class AgentSession {
     const v = JSON.parse(readFileSync(this.convFile(id), "utf8"));
     this.conv = { id, title: v.title ?? null, created: v.created ?? Date.now() };
     this.ids = { claude: null, cursor: null, ...(v.ids ?? {}) };
+    this.idsHome = v.idsHome && typeof v.idsHome === "object" ? { ...v.idsHome } : {}; // 세션을 만든 프로젝트 폴더
     this.refs = Array.isArray(v.refs) ? v.refs.filter((d) => typeof d === "string") : [];
     this.engine = v.engine ?? this.engine;
     this.models = v.models && typeof v.models === "object" ? { ...v.models } : {};
@@ -579,6 +582,7 @@ export class AgentSession {
     this.allowedPluginTools = new Set();
     this.conv = { id: AgentSession.newId(), title: null, created: Date.now() };
     this.ids = { claude: null, cursor: null };
+    this.idsHome = {};
     this.refs = [];
     this.models = {};
     this.events = [];
@@ -590,6 +594,28 @@ export class AgentSession {
     const m = this.models?.[engine];
     return m != null ? m || null : this.hub.model?.(engine) || null;
   }
+  // CLI 세션 번호와 그 세션을 만든 프로젝트 폴더. CLI는 세션을 폴더 경로별로 보관하므로, 폴더를 옮기면 이어 갈 수 없습니다.
+  setSessionId(engine, id) {
+    this.ids[engine] = id;
+    (this.idsHome ??= {})[engine] = path.resolve(this.dir);
+  }
+  // 새 CLI 세션으로 이어 갈 때 넘길 지금까지의 대화 (방금 보낸 메시지는 뺌)
+  resumeContext(limit = 8000) {
+    const last = this.events.findLastIndex((e) => e.kind === "user");
+    const lines = [];
+    for (const e of packText(this.events.slice(0, last < 0 ? this.events.length : last))) {
+      if (e.kind === "user") lines.push(`[${e.from ? `${e.from.title} 대화에서 온 메시지` : "사용자"}] ${e.text}`);
+      else if (e.kind === "text" && e.text.trim()) lines.push(`[에이전트] ${e.text.trim()}`);
+    }
+    let t = lines.join("\n\n");
+    if (t.length > limit) t = "…(앞은 줄임)\n" + t.slice(-limit);
+    return t;
+  }
+  withResumeContext(text, why) {
+    const ctx = this.resumeContext();
+    return ctx ? `[MakerHub: 이어 가기]\n${why} 새 세션으로 이어 갑니다. 아래는 이 대화의 지금까지 내용(최근 부분)입니다. 이어서 일하되, 파일 내용은 필요하면 다시 읽어 확인합니다.\n\n${ctx}\n\n[지금 메시지]\n${text}` : text;
+  }
+
   setModel(engine, model) {
     (this.models ??= {})[engine] = model;
     this.save();
@@ -605,7 +631,7 @@ export class AgentSession {
       const tmp = `${this.convFile(this.conv.id)}.tmp`;
       writeFileSync(
         tmp,
-        JSON.stringify({ id: this.conv.id, title: this.conv.title, created: this.conv.created, updated: Date.now(), engine: this.engine, models: this.models ?? {}, ids: this.ids, refs: this.refs ?? [], events: packText(this.events).slice(-MAX_EVENTS) }, null, 1),
+        JSON.stringify({ id: this.conv.id, title: this.conv.title, created: this.conv.created, updated: Date.now(), engine: this.engine, models: this.models ?? {}, ids: this.ids, idsHome: this.idsHome ?? {}, refs: this.refs ?? [], events: packText(this.events).slice(-MAX_EVENTS) }, null, 1),
       );
       renameSync(tmp, this.convFile(this.conv.id));
     } catch {}
@@ -704,8 +730,9 @@ export class AgentSession {
   }
 
   // 대화에 붙인 그림·파일은 허브 data 폴더에 둡니다 (프로젝트에는 쓰지 않음).
+  // 대화 번호로 둬서 프로젝트 폴더를 옮겨도 찾습니다 (예전에는 폴더 경로별 폴더에 뒀음).
   get attachDir() {
-    return path.join(this.hub.dataDir, "agent-attach", this.key);
+    return path.join(this.hub.dataDir, "agent-attach", `chat-${this.conv.id}`);
   }
 
   // 그림·파일 붙이기: 내용(buffer)이나 PC의 파일 경로(from)로. 돌려주는 name으로 보낼 때 고릅니다.
@@ -744,9 +771,16 @@ export class AgentSession {
   }
 
   attachPath(name) {
-    const f = path.resolve(this.attachDir, String(name ?? ""));
-    if (!f.startsWith(path.resolve(this.attachDir) + path.sep) || !existsSync(f)) return null;
-    return f;
+    name = String(name ?? "");
+    if (!name || name !== path.basename(name) || name.startsWith(".")) return null;
+    // 새 자리(대화 번호) → 예전 자리(이 폴더 경로) → 폴더를 옮긴 예전 대화면 다른 예전 자리에서도 찾습니다 (이름에 무작위 글자가 있어 겹치지 않음).
+    const root = path.join(this.hub.dataDir, "agent-attach");
+    const dirs = [this.attachDir, path.join(root, this.key)];
+    for (const d of dirs) if (existsSync(path.join(d, name))) return path.join(d, name);
+    try {
+      for (const d of readdirSync(root)) if (existsSync(path.join(root, d, name))) return path.join(root, d, name);
+    } catch {}
+    return null;
   }
 
   // 참고 폴더: 다음에 보낼 메시지 하나에만 붙는 바깥 폴더 (보내면 비워집니다)
@@ -1020,6 +1054,19 @@ export class AgentSession {
       this.backedUp = null;
       await this.backup();
     }
+    // 프로젝트 폴더를 옮겼으면 CLI가 예전 세션을 찾지 못하므로, 새 세션으로 대화 내용을 넘겨 이어 갑니다.
+    const home = this.idsHome?.[engine];
+    if (this.ids[engine] && home && home.toLowerCase() !== path.resolve(this.dir).toLowerCase()) {
+      this.ids[engine] = null;
+      this.push({ kind: "info", text: "프로젝트 폴더가 옮겨져서 예전 세션을 이어 갈 수 없습니다. 지금까지의 대화 내용을 넘겨 새 세션으로 이어 갑니다." });
+      sendText = this.withResumeContext(sendText, "프로젝트 폴더가 옮겨져서 예전 CLI 세션을 이어 갈 수 없어");
+    }
+    this.launch(engine, st, sendText, false);
+  }
+
+  // CLI를 실행하고 답을 받습니다. 예전 세션을 못 찾아 바로 끝나면(폴더를 옮긴 예전 대화 등) 한 번만 새 세션으로 다시 보냅니다.
+  launch(engine, st, sendText, retried) {
+    const resumed = Boolean(this.ids[engine]);
     const spec = engine === "claude" ? this.claudeSpec(st.path, sendText) : this.cursorSpec(sendText);
     const child = spawn(spec.cmd, spec.args, {
       cwd: engine === "cursor" ? this.shadow.dir : this.dir,
@@ -1066,6 +1113,15 @@ export class AgentSession {
         a.resolve(false);
         this.approvals.delete(id);
         this.push({ kind: "approval-result", id, allow: false, by: "exit" });
+      }
+      if (!child.stopped && !this.gotResult && resumed && !retried && RESUME_LOST_RE.test(errTail.join("\n"))) {
+        this.ids[engine] = null;
+        this.push({ kind: "info", text: "예전 세션을 찾지 못했습니다(폴더를 옮겼거나 세션이 지워짐). 지금까지의 대화 내용을 넘겨 새 세션으로 다시 보냅니다." });
+        if (engine === "cursor")
+          try {
+            this.shadow.sync();
+          } catch {}
+        return this.launch(engine, st, this.withResumeContext(sendText, "예전 CLI 세션을 찾지 못해"), true);
       }
       if (child.stopped) this.push({ kind: "info", text: "멈췄습니다." });
       else if (!this.gotResult) {
@@ -1178,7 +1234,7 @@ export class AgentSession {
   // Claude Code stream-json
   onClaude(m) {
     if (m.type === "system" && m.subtype === "init") {
-      if (m.session_id) this.ids.claude = m.session_id;
+      if (m.session_id) this.setSessionId("claude", m.session_id);
       return;
     }
     if (m.type === "stream_event") {
@@ -1202,7 +1258,7 @@ export class AgentSession {
     }
     if (m.type === "result") {
       this.gotResult = true;
-      if (m.session_id) this.ids.claude = m.session_id;
+      if (m.session_id) this.setSessionId("claude", m.session_id);
       if (m.is_error || m.subtype !== "success") {
         const t = String(m.result ?? m.subtype ?? "오류");
         this.push({ kind: "error", text: /login|api key|authenticat/i.test(t) ? `Claude Code 로그인이 필요합니다. 터미널에서: & "${findClaude()}" auth login` : t.slice(0, 1000) });
@@ -1218,7 +1274,7 @@ export class AgentSession {
 
   onCursor(m) {
     if (m.type === "system" && m.subtype === "init") {
-      if (m.session_id) this.ids.cursor = m.session_id;
+      if (m.session_id) this.setSessionId("cursor", m.session_id);
       return;
     }
     if (m.type === "assistant") {
@@ -1249,7 +1305,7 @@ export class AgentSession {
     }
     if (m.type === "result") {
       this.gotResult = true;
-      if (m.session_id) this.ids.cursor = m.session_id;
+      if (m.session_id) this.setSessionId("cursor", m.session_id);
       if (m.is_error) this.push({ kind: "error", text: String(m.result ?? "오류").slice(0, 1000) });
     }
   }
