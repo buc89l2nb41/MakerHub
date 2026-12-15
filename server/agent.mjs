@@ -258,7 +258,8 @@ export class ProjectAgent {
       current = st.current;
       // 예전에는 파일·명령·플러그인 셋으로 나뉘어 있었습니다. 셋 다 켜 두었던 프로젝트만 켜진 것으로 봅니다.
       const on = st.auto ?? (st.autoWrite === true && st.autoRun === true && st.autoPlugin === true);
-      this.mode = MODES.includes(st.mode) ? st.mode : on ? "skip" : "ask";
+      // 없앤 방식 "위험하면 건너뛰기"(skip)와 예전 자동 켜기는 위험한 일을 묻는 safe로 봅니다.
+      this.mode = MODES.includes(st.mode) ? st.mode : st.mode === "skip" || on ? "safe" : "ask";
       this.net = st.net === true;
       this.netSites = new Set(Array.isArray(st.netSites) ? st.netSites.filter((h) => typeof h === "string").slice(-200) : []);
     } catch {}
@@ -331,8 +332,8 @@ export class ProjectAgent {
     }
   }
 
-  // 실행 방식 (Cursor의 Run Mode처럼 4단계, 프로젝트마다)
-  //   ask: 매번 묻기 / safe: 안전한 일은 바로, 위험한 일만 묻기 / skip: 묻지 않고 위험한 일은 건너뛰기 / all: 전부 실행
+  // 실행 방식 (Cursor의 Run Mode처럼 3단계, 프로젝트마다)
+  //   ask: 매번 묻기 / safe: 안전한 일은 바로, 위험한 일만 묻기 / all: 전부 실행
   // 바꿀 때 모든 대화에 이미 떠 있던 승인 창도 새 방식으로 정리합니다.
   async setMode(mode) {
     if (!MODES.includes(mode)) throw new Error("없는 실행 방식입니다.");
@@ -501,8 +502,8 @@ export class AgentSession {
       this.push({ kind: "skip", what: String(what).slice(0, 500), why });
       return { allow: false, reason: `묻지 않는 실행 방식이라 건너뛰었습니다: ${why}. 우회하지 말고 다음 일로 넘어간 뒤, 마지막에 건너뛴 일로 알려 주세요.` };
     };
-    // 위험한 일: safe는 묻고, skip은 건너뛰고, all은 실행합니다. never는 all에서도 하지 않는 일입니다.
-    const risky = (what, why, ev, never) => (mode === "safe" ? null : mode === "all" && !never ? run(ev) : skip(what, why));
+    // 위험한 일: safe는 묻고, all은 실행합니다. never는 all에서도 하지 않고 건너뛰는 일입니다.
+    const risky = (what, why, ev, never) => (mode !== "all" ? null : never ? skip(what, why) : run(ev));
     if (plugin) {
       const name = `${plugin.pluginName} · ${plugin.toolTitle}`;
       const ev = { tool: "plugin", plugin: name };
@@ -517,8 +518,8 @@ export class AgentSession {
     if (tool === "terminal_run") {
       const command = String(input?.command ?? "");
       const ev = { command: command.slice(0, 500) };
-      // 바깥 웹페이지를 본 뒤에는 페이지 글에 끌려 엉뚱한 명령을 실행할 수 있어서, 명령은 자동으로 실행하지 않습니다 (묻거나 건너뜀).
-      if (this.webSeen) return mode === "skip" ? skip(command, "바깥 웹페이지를 본 뒤라 명령은 자동으로 실행하지 않음") : null;
+      // 바깥 웹페이지를 본 뒤에는 페이지 글에 끌려 엉뚱한 명령을 실행할 수 있어서, 명령은 자동으로 실행하지 않고 묻습니다.
+      if (this.webSeen) return null;
       const v = autoCommand(command, this.dir, { pid: process.pid, port: new URL(this.hub.url()).port });
       if (v.skip) return risky(command, v.skip, ev, v.never);
       if (v.needBackup && !(await this.backup())) return risky(command, "지우거나 옮기면 되돌릴 수 없음 (git 저장소가 아니라 백업을 못 함)", ev);
@@ -864,7 +865,7 @@ export class AgentSession {
       }
     }
     list = list.filter((c) => !auto.includes(c));
-    if (this.mode === "skip" || this.mode === "all") {
+    if (this.mode === "all") {
       for (const c of list) {
         try {
           this.shadow.revert(c);

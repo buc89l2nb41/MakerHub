@@ -242,6 +242,8 @@ html, body { width: 100%; max-width: 100%; overflow-x: hidden; overscroll-behavi
 .m-ask { flex: none; color: #e0a84a; font-size: 13px; }
 .ag-tool.skip { color: #e0a84a; }
 .ag-mode-row { flex: none; display: flex; align-items: center; gap: 8px; white-space: nowrap; padding-bottom: 8px; font-size: 13px; color: var(--muted); }
+.ag-mode-row > * { flex: none; }
+@media (max-width: 400px) { .ag-mode-label { display: none; } } /* 좁으면 실행 방식·인터넷 글자가 잘리지 않게 앞 글자만 숨김 */
 .ag-mode { width: auto; padding: 6px 8px; font-size: 13px; }
 .ag-net { margin-left: auto; padding: 6px 8px; font-size: 13px; white-space: nowrap; }
 .ag-net.on { color: var(--warn); border-color: var(--warn); }
@@ -250,7 +252,6 @@ html, body { width: 100%; max-width: 100%; overflow-x: hidden; overscroll-behavi
 .m-main > .row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
 .ag-mode.ask, .ag-mode option[value="ask"] { color: var(--ink); }
 .ag-mode.safe, .ag-mode option[value="safe"] { color: var(--ok); }
-.ag-mode.skip, .ag-mode option[value="skip"] { color: var(--warn); }
 .ag-mode.all, .ag-mode option[value="all"] { color: var(--bad); }
 .m-conv { display: flex; gap: 6px; align-items: stretch; }
 .m-conv .m-item { flex: 1; min-width: 0; }

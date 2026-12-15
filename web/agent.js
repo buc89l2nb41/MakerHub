@@ -573,7 +573,6 @@ async function agentPoll(fresh = false) {
 const RUN_MODES = [
   ["ask", "매번 묻기", "파일을 바꾸거나 명령을 실행할 때마다 묻습니다."],
   ["safe", "안전한 것만 자동", "파일 고치기, 보통 명령, 무료 플러그인은 바로 합니다. 프로젝트 밖 파일, git push·reset, 배포, 유료 도구처럼 위험한 일만 묻습니다."],
-  ["skip", "위험하면 건너뛰기", "승인 창이 뜨지 않습니다. 위험한 일과 유료 도구는 건너뛰고 다음 일로 넘어갑니다. 걸어 두고 잘 때 알맞습니다."],
   ["all", "전부 실행", "승인 창이 뜨지 않고 위험한 일과 유료 도구도 모두 실행합니다(프로젝트 밖 파일 지우기, git push, 돈이 드는 생성 포함). 되돌리지 못하고 돈이 나갈 수 있습니다. 드라이브나 프로젝트 통째로 지우기, PC·MakerHub 끄기만 건너뜁니다."],
 ];
 for (const [id, name, help] of RUN_MODES) $("#ag-mode").append(h("option", { value: id, title: help }, name));
@@ -583,7 +582,7 @@ function renderNet(on) {
   const b = $("#ag-net");
   A.net = Boolean(on);
   b.classList.toggle("on", A.net);
-  b.textContent = A.net ? "🌐 인터넷 켜짐" : "🌐";
+  b.textContent = A.net ? "🌐 인터넷 ON" : "🌐 인터넷 OFF";
   b.title = `${NET_HELP}\n\n지금: ${A.net ? "켜짐" : "꺼짐"} (누르면 ${A.net ? "끔" : "켬"})`;
 }
 $("#ag-net").addEventListener("click", async () => {

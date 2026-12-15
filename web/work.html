@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>MakerHub</title>
   <link rel="stylesheet" href="vendor/xterm.css">
-  <link rel="stylesheet" href="app.css?v=52">
+  <link rel="stylesheet" href="app.css?v=54">
 </head>
 <body>
   <!-- 처음 화면: 프로젝트 목록 + 새 프로젝트 / 폴더 열기 -->
@@ -109,7 +109,7 @@
           <div id="ag-refs" class="ag-chips" hidden></div>
           <div id="ag-attach" class="ag-chips" hidden></div>
           <textarea id="ag-input" rows="3" placeholder="프로젝트에 대해 물어보거나 시킵니다 (Enter 보내기, Shift+Enter 줄바꿈)"></textarea>
-          <div class="ag-compose-bar"><select id="ag-mode" class="ag-mode"></select><button id="ag-net" class="ag-net">🌐</button><button id="ag-chrome" class="ag-net" title="확인용 Chrome 띄우기 (에이전트가 웹 화면을 열어 보는 브라우저, MakerHub 전용 프로필)">Chrome</button><span class="grow"></span><button id="ag-add-file" class="icon" title="그림·파일 붙이기 (끌어다 놓기, Ctrl+V도 됨)">📎</button><button id="ag-add-ref" class="icon" title="참고 폴더 추가 (에이전트가 그 폴더를 읽을 수 있게)">📁</button><button id="ag-send" class="primary">보내기</button></div>
+          <div class="ag-compose-bar"><select id="ag-mode" class="ag-mode"></select><button id="ag-net" class="ag-net">🌐 인터넷 OFF</button><button id="ag-chrome" class="ag-net" title="확인용 Chrome 띄우기 (에이전트가 웹 화면을 열어 보는 브라우저, MakerHub 전용 프로필)">Chrome</button><span class="ag-compose-end"><button id="ag-add-file" class="icon" title="그림·파일 붙이기 (끌어다 놓기, Ctrl+V도 됨)">📎</button><button id="ag-add-ref" class="icon" title="참고 폴더 추가 (에이전트가 그 폴더를 읽을 수 있게)">📁</button><button id="ag-send" class="primary">보내기</button></span></div>
         </div>
       </aside>
     </div>
@@ -129,7 +129,7 @@
   <script src="m/md.js?v=3"></script>
   <script src="app.js?v=16"></script>
   <script src="project.js?v=19"></script>
-  <script src="agent.js?v=45"></script>
+  <script src="agent.js?v=48"></script>
   <script src="terminal.js?v=13"></script>
   <script src="preview.js?v=5"></script>
   <script src="setup.js?v=14"></script>

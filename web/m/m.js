@@ -257,7 +257,7 @@ function renderAgent() {
   };
   const photo = h("button", { title: "사진 붙이기", onclick: () => picker.click() }, "📎");
   const newBtn = h("button", {}, "새 대화");
-  // 실행 방식 (PC와 같은 네 단계, 이 프로젝트만)
+  // 실행 방식 (PC와 같은 세 단계, 이 프로젝트만)
   const modeSel = h("select", { class: "ag-mode", title: "실행 방식" }, RUN_MODES.map(([id, name]) => h("option", { value: id }, `${MODE_DOT[id]} ${name}`)));
   modeSel.onchange = async () => {
     const mode = modeSel.value;
@@ -277,7 +277,7 @@ ${help}`)) {
     drawMode(agentEls.mode);
   };
   // 인터넷 사용 (이 프로젝트)
-  const netBtn = h("button", { class: "ag-net", title: "인터넷 사용" }, "🌐 꺼짐");
+  const netBtn = h("button", { class: "ag-net", title: "인터넷 사용" }, "인터넷 OFF");
   netBtn.onclick = async () => {
     try {
       const on = !agentEls.net;
@@ -353,7 +353,7 @@ ${help}`)) {
   const others = h("div", { class: "ag-others", hidden: true });
   PJ.chat = null; // 지금 보는 대화는 state로 다시 받습니다
   agentEls = { modeSel, netBtn, net: false, mode: null, sel, model, convSel, conv: null, log, box, send, cur: null, items: new Map(), running: false, drawRefs, working, queueBox, others, steps: null, turnStart: null, lastStep: "" };
-  put(main, h("div", { class: "ag" }, h("div", { class: "ag-top" }, convSel, h("button", { "aria-label": "대화 목록", onclick: renderConvs }, "☰"), newBtn), others, h("div", { class: "ag-top" }, sel, model), log, working, queueBox, refsRow, chips, h("div", { class: "ag-compose" }, photo, folderBtn, picker, box, send), h("div", { class: "ag-mode-row" }, "실행 방식", modeSel, netBtn)));
+  put(main, h("div", { class: "ag" }, h("div", { class: "ag-top" }, convSel, h("button", { "aria-label": "대화 목록", onclick: renderConvs }, "☰"), newBtn), others, h("div", { class: "ag-top" }, sel, model), log, working, queueBox, refsRow, chips, h("div", { class: "ag-compose" }, photo, folderBtn, picker, box, send), h("div", { class: "ag-mode-row" }, h("span", { class: "ag-mode-label" }, "실행 방식"), modeSel, netBtn)));
   drawRefs();
   log.addEventListener("scroll", () => log.scrollTop < 80 && loadOlderPhone());
   loadPhoneConvs(convSel);
@@ -919,19 +919,18 @@ async function pickPcFolder(p) {
   }
 }
 
-// 실행 방식: Cursor의 Run Mode처럼 네 단계
-const MODE_DOT = { ask: "⚪", safe: "🟢", skip: "🟡", all: "🔴" }; // 아이폰 메뉴는 글자 색을 바꿀 수 없어서 점으로
+// 실행 방식: Cursor의 Run Mode처럼 세 단계
+const MODE_DOT = { ask: "⚪", safe: "🟢", all: "🔴" }; // 아이폰 메뉴는 글자 색을 바꿀 수 없어서 점으로
 const RUN_MODES = [
   ["ask", "매번 묻기", "파일을 바꾸거나 명령을 실행할 때마다 묻습니다."],
   ["safe", "안전한 것만 자동", "파일 고치기, 보통 명령, 무료 플러그인은 바로 합니다. 프로젝트 밖 파일, git push·reset, 배포, 유료 도구처럼 위험한 일만 묻습니다."],
-  ["skip", "위험하면 건너뛰기", "승인 창이 뜨지 않습니다. 위험한 일과 유료 도구는 건너뛰고 다음 일로 넘어갑니다. 걸어 두고 잘 때 알맞습니다."],
   ["all", "전부 실행", "승인 창이 뜨지 않고 위험한 일과 유료 도구도 모두 실행합니다(프로젝트 밖 파일 지우기, git push, 돈이 드는 생성 포함). 되돌리지 못하고 돈이 나갈 수 있습니다. 드라이브나 프로젝트 통째로 지우기, PC·MakerHub 끄기만 건너뜁니다."],
 ];
 function drawNet(on) {
   const b = agentEls?.netBtn;
   if (!b || on == null) return;
   agentEls.net = Boolean(on);
-  b.textContent = on ? "🌐 켜짐" : "🌐 꺼짐";
+  b.textContent = on ? "인터넷 ON" : "인터넷 OFF";
   b.classList.toggle("on", Boolean(on));
 }
 function drawMode(mode) {
