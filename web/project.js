@@ -297,6 +297,8 @@ async function xReveal(rel) {
       return alert(`프로젝트에서 ${rel} 을(를) 찾지 못했습니다. 아직 승인 전이거나, 지워졌거나, 다른 폴더 기준 경로일 수 있습니다.`);
     }
   }
+  // 도구(플러그인) 화면을 보던 중이면 탐색기 화면으로 넘어가서 그 파일을 보여 줍니다.
+  if (typeof UI !== "undefined" && UI.activity !== "explorer") setActivity("explorer");
   const parts = rel.split("/");
   const upto = kind === "dir" ? parts.length : parts.length - 1;
   for (let i = 1; i <= upto; i++) {
@@ -413,7 +415,9 @@ async function renderViewer() {
   } else if (meta.kind === "audio") {
     body.replaceChildren(h("audio", { src: fileUrl(p), controls: true, class: "x-media" }));
   } else if (meta.kind === "model") {
-    body.replaceChildren(h("p", { class: "msg" }, "3D 모델입니다. 돌려 보기는 에셋 검토 화면(설계 M6)에서 넣을 예정입니다. 지금은 '새 창'으로 받아 다른 프로그램에서 엽니다."));
+    const view = modelViewUrl(`${fileUrl(p)}&t=${meta.mtime}`, name);
+    tools.append(h("button", { onclick: () => window.open(view, "_blank") }, "크게 보기"));
+    body.replaceChildren(h("iframe", { class: "x-model", src: view, title: `3D 모델 ${name}` }));
   } else {
     body.replaceChildren(h("p", { class: "msg" }, "여기서 미리 볼 수 없는 파일입니다."));
   }

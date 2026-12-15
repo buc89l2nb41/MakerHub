@@ -267,3 +267,4 @@ html, body { width: 100%; max-width: 100%; overflow-x: hidden; overscroll-behavi
 .ag-other.queued .dot, .ag-conv-dot.queued { background: var(--muted); }
 .ag-msg.user.from-chat, .ag-user.from-chat { border-style: dashed; }
 .ag-from { color: var(--muted); font-size: 12px; margin-bottom: 4px; }
+.view-model { display: block; width: 100%; height: 65vh; border: 0; border-radius: 10px; background: #1b1e24; }

@@ -22,7 +22,7 @@ import { Notifier } from "./notify.mjs";
 import { CheckBrowser } from "./browser.mjs";
 import { StaticPreview, findLocalUrls, isThisPc, proxyHttp, proxyUpgrade } from "./preview.mjs";
 import { randomBytes, createHash } from "node:crypto";
-import { createPresets, createProject, gitInit, openProject, listAssets, listToolOutputs, importOutput, listDir, fileInfo, gitStatus, saveTextFile } from "./projects.mjs";
+import { createPresets, createProject, gitInit, openProject, listAssets, listToolOutputs, importOutput, listDir, findBySuffix, fileInfo, gitStatus, saveTextFile } from "./projects.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const WEB = path.join(ROOT, "web");
@@ -1101,7 +1101,7 @@ async function body(req, limit = 1e6) {
   return s ? JSON.parse(s) : {};
 }
 
-const MIME = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".png": "image/png", ".webmanifest": "application/manifest+json" };
+const MIME = { ".wasm": "application/wasm", ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".png": "image/png", ".webmanifest": "application/manifest+json" };
 
 // 화면이 쓰는 외부 파일(터미널 xterm.js)은 node_modules에서 정해진 것만 내줍니다.
 const VENDOR = {
@@ -1111,12 +1111,25 @@ const VENDOR = {
   "/vendor/addon-fit.js": "node_modules/@xterm/addon-fit/lib/addon-fit.js",
 };
 
+// 3D 모델 보기(m/model.html)가 쓰는 three.js: build와 examples/jsm 안의 .js·.wasm만 내줍니다.
+const THREE_RE = /^\/vendor\/three\/((?:build|examples\/jsm)\/[A-Za-z0-9_\/.-]+\.(?:js|wasm))$/;
+function vendorFile(pathname) {
+  if (VENDOR[pathname]) return path.join(ROOT, VENDOR[pathname]);
+  const m = pathname.match(THREE_RE);
+  if (!m || m[1].includes("..")) return null;
+  const base = path.join(ROOT, "node_modules", "three");
+  const f = path.resolve(base, m[1]);
+  return f.startsWith(base + path.sep) ? f : null;
+}
+
 function serveStatic(req, res, pathname) {
   const rel = pathname === "/" ? "index.html" : pathname.slice(1);
-  const file = VENDOR[pathname] ? path.join(ROOT, VENDOR[pathname]) : path.resolve(WEB, rel);
-  if (VENDOR[pathname]) {
+  const vf = pathname.startsWith("/vendor/") ? vendorFile(pathname) : null;
+  const file = vf ?? path.resolve(WEB, rel);
+  if (vf) {
     if (!existsSync(file)) return send(res, 404, { error: "없음" });
-    res.writeHead(200, { "content-type": MIME[path.extname(file)] ?? "application/octet-stream", "cache-control": "no-store" });
+    // three.js는 크고 바뀌지 않아서 브라우저가 기억해 두게 합니다 (버전이 바뀌면 npm install 뒤 새로 고침).
+    res.writeHead(200, { "content-type": MIME[path.extname(file)] ?? "application/octet-stream", "cache-control": pathname.startsWith("/vendor/three/") ? "max-age=86400" : "no-store" });
     return res.end(readFileSync(file));
   }
   let f = file;
@@ -1697,6 +1710,10 @@ async function handler(req, res, remote = null) {
     if (req.method === "GET" && url.pathname === "/api/project/dir") {
       if (!cur) return send(res, 400, { error: "먼저 프로젝트를 열어 주세요." });
       return send(res, 200, { path: url.searchParams.get("path") ?? "", entries: listDir(cur, url.searchParams.get("path") ?? "") });
+    }
+    if (req.method === "GET" && url.pathname === "/api/project/find") {
+      if (!cur) return send(res, 400, { error: "먼저 프로젝트를 열어 주세요." });
+      return send(res, 200, { files: findBySuffix(cur, url.searchParams.get("name") ?? "") });
     }
     if (req.method === "GET" && url.pathname === "/api/project/git") {
       if (!cur) return send(res, 400, { error: "먼저 프로젝트를 열어 주세요." });

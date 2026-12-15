@@ -20,3 +20,7 @@ function pj(url) {
     }
   };
 }
+
+// 3D 모델(GLB·GLTF·FBX·OBJ) 보기 화면 주소. src는 허브가 내주는 파일 주소입니다.
+const MODEL_EXT = /\.(glb|gltf|fbx|obj)$/i;
+const modelViewUrl = (src, name) => `/m/model.html?src=${encodeURIComponent(pj(src))}&name=${encodeURIComponent(name)}`;

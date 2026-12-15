@@ -25,7 +25,20 @@ function mdNodes(text, opts = {}) {
         last = m.index + url.length;
       }
       out.push(part.slice(last));
-      return out.filter((x) => x !== "");
+      // `코드` 없이 쓴 3D 모델 파일 이름(collision.glb 등)도 코드 조각처럼 다뤄서, 프로젝트에 있으면 누르면 열리게 합니다.
+      return out
+        .flatMap((x) => {
+          if (typeof x !== "string" || !opts.code) return [x];
+          const res = [];
+          let at = 0;
+          for (const m of x.matchAll(/[A-Za-z0-9_][\w./\\:-]*\.(?:glb|gltf|fbx|obj)(?![\w.])/gi)) {
+            res.push(x.slice(at, m.index), code(m[0]));
+            at = m.index + m[0].length;
+          }
+          res.push(x.slice(at));
+          return res;
+        })
+        .filter((x) => x !== "");
     });
 
   const link = (label, href) => {

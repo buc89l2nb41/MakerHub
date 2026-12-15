@@ -22,7 +22,7 @@ const ALLOW = [
   ["GET", /^\/api\/projects(\/tabs)?$/],
   ["POST", /^\/api\/projects\/open$/],
   ["GET", /^\/api\/presets$/],
-  ["GET", /^\/api\/project\/(dir|file|git)$/],
+  ["GET", /^\/api\/project\/(dir|file|git|find)$/],
   ["GET", /^\/api\/tools$/],
   ["POST", /^\/api\/tools\/[a-z0-9-]+\/(start|stop)$/],
   ["GET", /^\/api\/tools\/[a-z0-9-]+\/logs$/],
@@ -361,7 +361,8 @@ export class RemoteAccess {
     }
     // 화면 파일은 누구에게나 줍니다 (허락 전에도 "PC에서 체크해 주세요"를 보여 주기 위해). 데이터는 없습니다.
     if (p === "/m/") return serveStatic(req, res, "/m/index.html"), "done";
-    if (/^\/m\/[a-z0-9._-]+\.(js|css|svg|png|webmanifest)$/i.test(p)) return serveStatic(req, res, p), "done";
+    if (/^\/m\/[a-z0-9._-]+\.(js|css|svg|png|webmanifest)$/i.test(p) || p === "/m/model.html") return serveStatic(req, res, p), "done";
+    if (/^\/vendor\/three\//.test(p)) return serveStatic(req, res, p), "done"; // 3D 모델 보기 (공개 라이브러리, 정해진 폴더만)
     if (/^\/vendor\/(xterm\.js|xterm\.css|addon-fit\.js)$/.test(p)) return serveStatic(req, res, p), "done"; // 터미널 화면 (공개 라이브러리)
 
     const ip = plainIp(req.socket.remoteAddress);

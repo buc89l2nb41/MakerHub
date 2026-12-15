@@ -300,10 +300,38 @@ export function listDir(projectDir, rel = "") {
     .sort((a, b) => Number(Boolean(b.dir)) - Number(Boolean(a.dir)) || a.name.localeCompare(b.name, "ko", { numeric: true }));
 }
 
+// 답에 `v1/a.glb`처럼 경로 끝부분만 나왔을 때 프로젝트에서 그 끝으로 끝나는 파일을 찾습니다 (짧은 경로 먼저, 20개까지).
+// node_modules·.git 같은 숨긴 폴더는 건너뛰고, 너무 큰 프로젝트에서 오래 걸리지 않게 2만 개까지만 봅니다.
+export function findBySuffix(projectDir, tail) {
+  const want = String(tail).replaceAll("\\", "/").replace(/^\.?\/+/, "").toLowerCase();
+  if (!want || want.split("/").includes("..")) return [];
+  const root = path.resolve(projectDir);
+  const out = [];
+  const stack = [""];
+  let seen = 0;
+  while (stack.length && seen < 20000 && out.length < 20) {
+    const rel = stack.pop();
+    let list;
+    try {
+      list = readdirSync(path.join(root, rel), { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const e of list) {
+      seen++;
+      const r = rel ? `${rel}/${e.name}` : e.name;
+      if (e.isDirectory()) {
+        if (!HIDDEN_DIRS.has(e.name) && !e.name.startsWith(".")) stack.push(r);
+      } else if (r.toLowerCase() === want || r.toLowerCase().endsWith("/" + want)) out.push(r);
+    }
+  }
+  return out.sort((a, b) => a.length - b.length);
+}
+
 const FILE_TYPES = {
   ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp", ".gif": "image/gif", ".svg": "image/svg+xml",
   ".mp4": "video/mp4", ".webm": "video/webm", ".mp3": "audio/mpeg", ".wav": "audio/wav", ".ogg": "audio/ogg",
-  ".glb": "model/gltf-binary", ".gltf": "model/gltf+json",
+  ".glb": "model/gltf-binary", ".gltf": "model/gltf+json", ".fbx": "application/octet-stream", ".obj": "text/plain; charset=utf-8",
 };
 const TEXT_EXT = new Set([".md", ".txt", ".json", ".jsonl", ".yaml", ".yml", ".toml", ".csv", ".gitignore", ".js", ".mjs", ".ts", ".tsx", ".py", ".gd", ".cs", ".cpp", ".h", ".ini", ".cfg", ".xml", ".html", ".css", ".tscn", ".tres", ".uproject"]);
 
@@ -313,7 +341,7 @@ export function fileKind(name) {
   if (type?.startsWith("image/")) return "image";
   if (type?.startsWith("video/")) return "video";
   if (type?.startsWith("audio/")) return "audio";
-  if (ext === ".glb" || ext === ".gltf") return "model";
+  if ([".glb", ".gltf", ".fbx", ".obj"].includes(ext)) return "model";
   if (TEXT_EXT.has(ext) || !ext) return "text";
   return "binary";
 }

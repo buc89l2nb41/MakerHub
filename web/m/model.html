@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>3D 모델 보기 · MakerHub</title>
+  <script type="importmap">
+    { "imports": { "three": "/vendor/three/build/three.module.js", "three/addons/": "/vendor/three/examples/jsm/" } }
+  </script>
+  <link rel="stylesheet" href="model.css?v=1" />
+</head>
+<body>
+  <div id="mv-stage"></div>
+  <div id="mv-bar">
+    <span id="mv-name"></span>
+    <select id="mv-clip" hidden title="동작"></select>
+    <button id="mv-play" hidden>멈춤</button>
+    <button id="mv-wire" title="면 대신 선으로 보기">선</button>
+    <button id="mv-bones" hidden title="뼈대 보기">뼈대</button>
+    <button id="mv-grid" class="on" title="바닥 격자">격자</button>
+    <button id="mv-reset" title="처음 시점으로">시점 처음</button>
+  </div>
+  <div id="mv-info"></div>
+  <div id="mv-msg">불러오는 중…</div>
+  <script type="module" src="model.js?v=2"></script>
+</body>
+</html>

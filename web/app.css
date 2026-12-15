@@ -591,3 +591,4 @@ a.file-link { color: var(--accent, #4a8cff); text-decoration: underline dotted; 
 .ag-other.queued .dot, .ag-conv-dot.queued { background: var(--muted); }
 .ag-msg.user.from-chat, .ag-user.from-chat { border-style: dashed; }
 .ag-from { color: var(--muted); font-size: 12px; margin-bottom: 4px; }
+.x-model { display: block; width: 100%; height: 75vh; border: 0; border-radius: 8px; background: #1b1e24; }

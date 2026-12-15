@@ -507,13 +507,19 @@ function filePathOf(s) {
 
 // 경로가 프로젝트에 실제로 있는지 (파일이면 "file", 폴더면 "dir", 없으면 null). 답이 오는 동안 같은 경로를 여러 번 물으므로 기억해 둡니다.
 const PATH_SEEN = new Map();
+// 답이 `v1/a.glb`, `collision.glb`처럼 경로 끝부분만 쓴 파일은 프로젝트에서 그 끝으로 끝나는 파일을 찾아 잇습니다.
+// 돌려주는 값: { kind: "file" | "dir", rel: 실제 경로 } 또는 null
 function pathKind(rel) {
   const key = `${M.cur?.dir ?? ""}|${rel}`;
   const hit = PATH_SEEN.get(key);
   if (hit && (hit.kind !== null || Date.now() - hit.at < 20000)) return hit.p;
+  const byTail = () =>
+    /\.[a-z0-9]{1,5}$/i.test(rel)
+      ? api(`/api/project/find?name=${encodeURIComponent(rel)}`).then((r) => (r.files?.[0] ? { kind: "file", rel: r.files[0] } : null), () => null)
+      : null;
   const p = api(`/api/project/file?path=${encodeURIComponent(rel)}&meta=1`)
-    .then(() => "file")
-    .catch(() => api(`/api/project/dir?path=${encodeURIComponent(rel)}`).then(() => "dir", () => null))
+    .then(() => ({ kind: "file", rel }))
+    .catch(() => api(`/api/project/dir?path=${encodeURIComponent(rel)}`).then(() => ({ kind: "dir", rel }), byTail))
     .then((kind) => ((PATH_SEEN.get(key) ?? {}).kind = kind));
   PATH_SEEN.set(key, { p, at: Date.now(), kind: undefined });
   return p;
@@ -523,8 +529,8 @@ function fileCode(text, open, title) {
   const rel = filePathOf(text);
   const code = h("code", {}, text);
   if (!rel) return null;
-  pathKind(rel).then((kind) => {
-    if (kind) code.replaceChildren(h("a", { class: "file-link", href: "#", title: title ? title(rel) : "", onclick: (e) => (e.preventDefault(), open(rel)) }, text));
+  pathKind(rel).then((found) => {
+    if (found) code.replaceChildren(h("a", { class: "file-link", href: "#", title: title ? title(found.rel) : "", onclick: (e) => (e.preventDefault(), open(found.rel)) }, text));
   });
   return code;
 }
@@ -701,7 +707,7 @@ function addEvent(ev) {
         h("b", {}, ev.state === "done" ? "결과" : "실패"),
         h("span", {}, `${ev.pluginName} · ${ev.tool}${ev.state !== "done" ? " · " + (ev.message ?? "") : ""}`),
         ...imgs.map((f) => link(f, h("img", { src: url(f.name), alt: f.name, class: "ag-thumb" }))),
-        others.length ? h("div", { class: "ag-files" }, ...others.flatMap((f, i) => [i ? ", " : "", h("a", { class: "file-link", href: url(f.name), target: "_blank", rel: "noopener" }, f.name)])) : null,
+        others.length ? h("div", { class: "ag-files" }, ...others.flatMap((f, i) => [i ? ", " : "", h("a", { class: "file-link", href: MODEL_EXT.test(f.name) ? modelViewUrl(url(f.name), f.name) : url(f.name), target: "_blank", rel: "noopener" }, f.name)])) : null,
       ),
     );
   } else if (ev.kind === "approval") {
@@ -833,6 +839,7 @@ async function renderFiles() {
       } else if (meta.kind === "image") view = h("div", { class: "view-img" }, h("img", { src: `${fileUrl(M.file)}&t=${meta.mtime}`, alt: "" }));
       else if (meta.kind === "video") view = h("video", { src: fileUrl(M.file), controls: true, playsinline: true });
       else if (meta.kind === "audio") view = h("audio", { src: fileUrl(M.file), controls: true });
+      else if (meta.kind === "model") view = h("iframe", { class: "view-model", src: modelViewUrl(`${fileUrl(M.file)}&t=${meta.mtime}`, M.file.split("/").pop()), title: "3D 모델" });
       else view = h("p", { class: "msg" }, "휴대폰에서 미리 볼 수 없는 파일입니다.");
       const asPage = /\.html?$/i.test(M.file) ? h("button", { onclick: () => openInBrowser(post("/api/preview/html", { file: M.file }).then((r) => r.url)) }, "화면으로 보기") : null;
       put(main, crumbs, h("div", { class: "m-file-bar" }, asPage, h("button", { onclick: () => toAgent(M.file) }, "에이전트에게 보내기")), view);

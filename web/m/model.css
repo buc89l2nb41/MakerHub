@@ -1,0 +1,12 @@
+html, body { margin: 0; height: 100%; background: #1b1e24; color: #e6e8ec; font: 13px/1.4 system-ui, "Malgun Gothic", sans-serif; overflow: hidden; }
+#mv-stage { position: absolute; inset: 0; touch-action: none; }
+#mv-stage canvas { display: block; width: 100%; height: 100%; }
+#mv-bar { position: absolute; left: 8px; right: 8px; top: 8px; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; pointer-events: none; }
+#mv-bar > * { pointer-events: auto; }
+#mv-name { font-weight: 600; margin-right: 4px; text-shadow: 0 1px 2px #000; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; pointer-events: none; }
+#mv-bar button, #mv-bar select { background: #2a2f38cc; color: inherit; border: 1px solid #454c58; border-radius: 6px; padding: 4px 10px; font: inherit; min-height: 30px; }
+#mv-bar button.on { border-color: #6aa7ff; color: #fff; }
+#mv-info { position: absolute; left: 8px; bottom: 8px; padding: 6px 10px; background: #0009; border-radius: 6px; font-size: 12px; white-space: pre-line; pointer-events: none; padding-bottom: calc(6px + env(safe-area-inset-bottom)); }
+#mv-msg { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; text-align: center; padding: 20px; pointer-events: none; }
+#mv-msg.bad { color: #ff8f8f; }
+#mv-msg:empty { display: none; }
