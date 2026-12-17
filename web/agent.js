@@ -573,11 +573,11 @@ async function agentPoll(fresh = false) {
 const RUN_MODES = [
   ["ask", "매번 묻기", "파일을 바꾸거나 명령을 실행할 때마다 묻습니다."],
   ["safe", "안전한 것만 자동", "파일 고치기, 보통 명령, 무료 플러그인은 바로 합니다. 프로젝트 밖 파일, git push·reset, 배포, 유료 도구처럼 위험한 일만 묻습니다."],
-  ["all", "전부 실행", "승인 창이 뜨지 않고 위험한 일과 유료 도구도 모두 실행합니다(프로젝트 밖 파일 지우기, git push, 돈이 드는 생성 포함). 되돌리지 못하고 돈이 나갈 수 있습니다. 드라이브나 프로젝트 통째로 지우기, PC·MakerHub 끄기만 건너뜁니다."],
+  ["all", "전부 실행", "승인 창이 뜨지 않고 위험한 일과 유료 도구도 모두 실행합니다(프로젝트 밖 파일 지우기, git push, 돈이 드는 생성 포함). 되돌리지 못하고 돈이 나갈 수 있습니다. 드라이브나 프로젝트 통째로 지우기, PC·MakerHub 끄기만 건너뜁니다. 인터넷을 켜 두면 바깥 페이지 글에 속아 엉뚱한 명령을 실행할 수도 있습니다."],
 ];
 for (const [id, name, help] of RUN_MODES) $("#ag-mode").append(h("option", { value: id, title: help }, name));
 // 인터넷 사용 (이 프로젝트): 켜면 에이전트가 확인용 Chrome으로 바깥 사이트를 엽니다.
-const NET_HELP = "인터넷 사용 (이 프로젝트)\n\n켜면 에이전트가 확인용 Chrome으로 바깥 사이트를 열어 볼 수 있습니다. 매번 묻기에서는 처음 여는 사이트마다 묻습니다. 바깥 페이지를 본 뒤에는 명령을 자동으로 실행하지 않습니다.\n꺼져 있어도 이 PC 주소(localhost)의 게임·페이지는 열어 확인합니다.";
+const NET_HELP = "인터넷 사용 (이 프로젝트)\n\n켜면 에이전트가 확인용 Chrome으로 바깥 사이트를 열어 볼 수 있습니다. 매번 묻기에서는 처음 여는 사이트마다 묻습니다. 바깥 페이지를 본 뒤에는 명령마다 묻습니다(전부 실행은 묻지 않음).\n꺼져 있어도 이 PC 주소(localhost)의 게임·페이지는 열어 확인합니다.";
 function renderNet(on) {
   const b = $("#ag-net");
   A.net = Boolean(on);
@@ -586,7 +586,7 @@ function renderNet(on) {
   b.title = `${NET_HELP}\n\n지금: ${A.net ? "켜짐" : "꺼짐"} (누르면 ${A.net ? "끔" : "켬"})`;
 }
 $("#ag-net").addEventListener("click", async () => {
-  if (!A.net && !confirm("이 프로젝트에서 인터넷 사용을 켤까요?\n\n에이전트가 확인용 Chrome으로 바깥 사이트를 열어 볼 수 있습니다. 매번 묻기에서는 처음 여는 사이트마다 묻고, 바깥 페이지를 본 뒤에는 명령을 자동으로 실행하지 않습니다.")) return;
+  if (!A.net && !confirm("이 프로젝트에서 인터넷 사용을 켤까요?\n\n에이전트가 확인용 Chrome으로 바깥 사이트를 열어 볼 수 있습니다. 매번 묻기에서는 처음 여는 사이트마다 묻고, 바깥 페이지를 본 뒤에는 명령마다 묻습니다(전부 실행은 묻지 않음).")) return;
   try {
     renderNet((await post("/api/agent/net", { net: !A.net })).net);
   } catch (err) {

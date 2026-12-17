@@ -518,8 +518,8 @@ export class AgentSession {
     if (tool === "terminal_run") {
       const command = String(input?.command ?? "");
       const ev = { command: command.slice(0, 500) };
-      // 바깥 웹페이지를 본 뒤에는 페이지 글에 끌려 엉뚱한 명령을 실행할 수 있어서, 명령은 자동으로 실행하지 않고 묻습니다.
-      if (this.webSeen) return null;
+      // 바깥 웹페이지를 본 뒤에는 페이지 글에 끌려 엉뚱한 명령을 실행할 수 있어서, safe에서는 명령을 자동으로 실행하지 않고 묻습니다. all은 사용자가 묻지 않기로 고른 방식이라 그대로 실행합니다.
+      if (this.webSeen && mode !== "all") return null;
       const v = autoCommand(command, this.dir, { pid: process.pid, port: new URL(this.hub.url()).port });
       if (v.skip) return risky(command, v.skip, ev, v.never);
       if (v.needBackup && !(await this.backup())) return risky(command, "지우거나 옮기면 되돌릴 수 없음 (git 저장소가 아니라 백업을 못 함)", ev);
